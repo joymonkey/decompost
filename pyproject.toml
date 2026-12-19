@@ -15,6 +15,8 @@ dependencies = [
     "demucs>=4.0.1",
     "onnxruntime-gpu>=1.17",
     "audio-separator>=0.30",
+    "basic-pitch>=0.4.0",
+    "torchcrepe>=0.0.23",
     "fastapi>=0.110",
     "uvicorn>=0.29",
     "python-multipart>=0.0.9",
@@ -26,6 +28,10 @@ dependencies = [
 
 [project.scripts]
 decompost = "decompost.cli:main"
+
+[tool.uv]
+# basic-pitch pulls TensorFlow on Windows; we run its ONNX model via onnxruntime-gpu instead.
+override-dependencies = ["tensorflow; sys_platform == 'never'"]
 
 [tool.uv.sources]
 torch = { index = "pytorch-cu124" }

@@ -5,6 +5,7 @@ import { FineTuneDrawer } from "./components/FineTuneDrawer";
 import { HistoryModal } from "./components/HistoryModal";
 import { LibraryModal } from "./components/LibraryModal";
 import { RegionMoveToolbar } from "./components/RegionMoveToolbar";
+import { ScoreWorkspace } from "./components/score/ScoreWorkspace";
 import { StemInspectModal } from "./components/StemInspectModal";
 import { StemRescueDrawer } from "./components/StemRescueDrawer";
 import { TimelineWorkspace } from "./components/TimelineWorkspace";
@@ -18,9 +19,11 @@ export function App() {
   const activeJob = useStudioStore((s) => s.activeJob);
   const busyMessage = useStudioStore((s) => s.busyMessage);
   const activeModule = useStudioStore((s) => s.activeModule);
+  const activeSheet = useStudioStore((s) => s.activeSheet);
   const setActiveModule = useStudioStore((s) => s.setActiveModule);
   const setLibraryOpen = useStudioStore((s) => s.setLibraryOpen);
   const togglePlay = useStudioStore((s) => s.togglePlay);
+  const toggleScorePlay = useStudioStore((s) => s.toggleScorePlay);
 
   useEffect(() => {
     init();
@@ -28,14 +31,25 @@ export function App() {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.code === "Space" && !(e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement)) {
+      if (
+        e.code === "Space" &&
+        !(
+          e.target instanceof HTMLInputElement ||
+          e.target instanceof HTMLSelectElement ||
+          e.target instanceof HTMLTextAreaElement
+        )
+      ) {
         e.preventDefault();
-        togglePlay();
+        if (activeModule === "score" && activeSheet) {
+          toggleScorePlay(activeSheet.meta.stem_id);
+        } else {
+          togglePlay();
+        }
       }
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay]);
+  }, [togglePlay, toggleScorePlay, activeModule, activeSheet]);
 
   return (
     <div className="app-shell">
@@ -64,14 +78,12 @@ export function App() {
       )}
 
       <main className="main-area">
-        {activeModule !== "stems" ? (
+        {activeModule === "score" ? (
+          <ScoreWorkspace />
+        ) : activeModule !== "stems" ? (
           <div className="planned-module-placeholder">
             <Lock size={32} />
-            <h2>
-              {activeModule === "score"
-                ? "Module 2: Score, Tab & Vocal Script"
-                : "Module 3: Electronic & Chiptune Re-Composer"}
-            </h2>
+            <h2>Module 3: Electronic &amp; Chiptune Re-Composer</h2>
             <p>
               This module is planned for a future phase and will read{" "}
               <code>finalized/manifest.json</code> directly from Module 1 once you finalize your stems.

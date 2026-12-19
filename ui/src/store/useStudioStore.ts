@@ -2,8 +2,10 @@ import { create } from "zustand";
 import { audioEngine, TrackMixSettings } from "../audio/MultiTrackEngine";
 import {
   BleedType,
+  ChordDetail,
   FreqBand,
   JobState,
+  KeyMode,
   LaneViewMode,
   MetaPayload,
   MonitorMode,
@@ -13,7 +15,12 @@ import {
   RegionSelection,
   RescueScanResult,
   RescueScope,
+  ScoreAuditionMode,
+  ScoreFormat,
+  ScoreSheetDetailPayload,
+  ScoreWorkspacePayload,
   StemInspectResult,
+  TabMode,
   UiMode,
 } from "../types";
 
@@ -130,6 +137,42 @@ interface StudioStore {
   undo: () => Promise<void>;
   redo: () => Promise<void>;
   finalizeStems: () => Promise<void>;
+
+  // Module 2: Score, Tab & Lyrics
+  scoreWorkspace: ScoreWorkspacePayload | null;
+  activeSheetId: string | null;
+  activeSheet: ScoreSheetDetailPayload | null;
+  scoreImportOpen: boolean;
+  scoreAuditionMode: ScoreAuditionMode;
+  loadScoreWorkspace: () => Promise<void>;
+  setScoreImportOpen: (open: boolean) => void;
+  setScoreAuditionMode: (mode: ScoreAuditionMode) => void;
+  createScoreSheet: (params: {
+    stem_id: string;
+    format: ScoreFormat;
+    title?: string;
+    capo?: number;
+    chord_detail?: ChordDetail;
+    tuning?: string;
+    tab_mode?: TabMode;
+  }) => Promise<void>;
+  selectScoreSheet: (sheetId: string) => Promise<void>;
+  updateScoreSheet: (
+    sheetId: string,
+    patch: {
+      title?: string;
+      capo?: number;
+      chord_detail?: ChordDetail;
+      tuning?: string;
+      tab_mode?: TabMode;
+      chord_overrides?: Record<string, string>;
+      section_labels?: Record<string, string>;
+    }
+  ) => Promise<void>;
+  deleteScoreSheet: (sheetId: string) => Promise<void>;
+  updateScoreKey: (keyRoot: number, keyMode: KeyMode) => Promise<void>;
+  playScoreFromSec: (sec: number, stemId: string) => void;
+  toggleScorePlay: (stemId: string) => void;
 }
 
 let rafHandle: number | null = null;
@@ -179,6 +222,12 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   snapToGrid: true,
   selection: null,
 
+  scoreWorkspace: null,
+  activeSheetId: null,
+  activeSheet: null,
+  scoreImportOpen: false,
+  scoreAuditionMode: "stem",
+
   init: async () => {
     const [metaRes, projRes] = await Promise.all([fetch("/api/meta"), fetch("/api/projects")]);
     const meta: MetaPayload = await metaRes.json();
@@ -225,6 +274,10 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         rescueTargetStem: null,
         rescueScan: null,
         rescueSelectedDonors: [],
+        scoreWorkspace: null,
+        activeSheetId: null,
+        activeSheet: null,
+        scoreImportOpen: false,
       });
 
       await audioEngine.loadProjectTracks(
@@ -234,6 +287,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         payload.project.duration_sec
       );
       audioEngine.setPosition(0);
+      if (get().activeModule === "score") {
+        await get().loadScoreWorkspace();
+      }
     } finally {
       set({ busyMessage: "" });
     }
@@ -368,7 +424,19 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     }
     set({ uiMode: mode });
   },
-  setActiveModule: (modId: string) => set({ activeModule: modId }),
+  setActiveModule: (modId: string) => {
+    const prev = get().activeModule;
+    set({ activeModule: modId });
+    if (modId === "score") {
+      if (get().current) {
+        void get().loadScoreWorkspace();
+      }
+    } else if (prev === "score") {
+      // Restore Module 1 monitor/mix settings when returning from Score auditioning
+      audioEngine.setMonitorMode(get().monitorMode);
+      audioEngine.updateMix(get().mix, get().soloStemId);
+    }
+  },
   setFineTunePassId: (passId: PassId | null) =>
     set(
       passId
@@ -796,8 +864,215 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       const payload = await res.json();
       set({ current: payload });
       await get().refreshLibrary();
+      if (get().activeModule === "score") {
+        await get().loadScoreWorkspace();
+      }
     } finally {
       set({ busyMessage: "" });
+    }
+  },
+
+  // ---------------------------------------------------------------------------
+  // Module 2: Score, Tab & Lyrics
+  // ---------------------------------------------------------------------------
+
+  loadScoreWorkspace: async () => {
+    const cur = get().current;
+    if (!cur) {
+      set({ scoreWorkspace: null, activeSheetId: null, activeSheet: null });
+      return;
+    }
+    const res = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}/score`);
+    if (!res.ok) return;
+    const wsPayload: ScoreWorkspacePayload = await res.json();
+    const sheets = wsPayload.workspace.sheets;
+    const curId = get().activeSheetId;
+    const keepId = curId && sheets.some((s) => s.id === curId) ? curId : (sheets[0]?.id || null);
+
+    set({ scoreWorkspace: wsPayload, activeSheetId: keepId });
+    if (keepId) {
+      await get().selectScoreSheet(keepId);
+    } else {
+      set({ activeSheet: null });
+    }
+  },
+
+  setScoreImportOpen: (open: boolean) => set({ scoreImportOpen: open }),
+
+  setScoreAuditionMode: (mode: ScoreAuditionMode) => {
+    set({ scoreAuditionMode: mode });
+    const sh = get().activeSheet;
+    if (audioEngine.playing && get().activeModule === "score" && sh) {
+      const stemId = sh.meta.stem_id;
+      if (mode === "stem" && audioEngine.getBuffer(stemId)) {
+        audioEngine.setMonitorMode("stems");
+        audioEngine.updateMix(get().mix, stemId);
+      } else {
+        audioEngine.setMonitorMode("original");
+        audioEngine.updateMix(get().mix, null);
+      }
+    }
+  },
+
+  createScoreSheet: async (params) => {
+    const cur = get().current;
+    if (!cur) return;
+    const res = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}/score/sheets`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(params),
+    });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const { job_id, sheet_id } = await res.json();
+    set({
+      scoreImportOpen: false,
+      activeJob: {
+        job_id,
+        project_id: cur.project.project_id,
+        kind: "score_convert",
+        status: "running",
+        percent: 5,
+        stage: "Starting notation conversion...",
+        detail: "",
+        error: null,
+      },
+    });
+    await pollJobUntilDone(job_id, (j) => set({ activeJob: j }));
+    const finalJob = get().activeJob;
+    set({ activeJob: null });
+    if (finalJob?.status === "failed") {
+      throw new Error(finalJob.error || "Conversion failed");
+    }
+    await get().loadScoreWorkspace();
+    await get().selectScoreSheet(sheet_id);
+  },
+
+  selectScoreSheet: async (sheetId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ activeSheetId: sheetId });
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(cur.project.project_id)}/score/sheets/${encodeURIComponent(sheetId)}`
+    );
+    if (!res.ok) return;
+    const detail: ScoreSheetDetailPayload = await res.json();
+    set({ activeSheet: detail, activeSheetId: sheetId });
+  },
+
+  updateScoreSheet: async (sheetId: string, patch) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Updating sheet..." });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/score/sheets/${encodeURIComponent(sheetId)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        }
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      if (data.job_id) {
+        set({
+          busyMessage: "",
+          activeJob: {
+            job_id: data.job_id,
+            project_id: cur.project.project_id,
+            kind: "score_convert",
+            status: "running",
+            percent: 5,
+            stage: "Re-transcribing stem...",
+            detail: "",
+            error: null,
+          },
+        });
+        await pollJobUntilDone(data.job_id, (j) => set({ activeJob: j }));
+        const finalJob = get().activeJob;
+        set({ activeJob: null });
+        if (finalJob?.status === "failed") {
+          throw new Error(finalJob.error || "Re-transcription failed");
+        }
+        await get().loadScoreWorkspace();
+        await get().selectScoreSheet(sheetId);
+      } else {
+        set({
+          activeSheet: data,
+          activeSheetId: sheetId,
+          ...(data.workspace ? { scoreWorkspace: data.workspace } : {}),
+        });
+      }
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  deleteScoreSheet: async (sheetId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(cur.project.project_id)}/score/sheets/${encodeURIComponent(sheetId)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) return;
+    const wsPayload: ScoreWorkspacePayload = await res.json();
+    const sheets = wsPayload.workspace.sheets;
+    const nextId = get().activeSheetId === sheetId ? (sheets[0]?.id || null) : get().activeSheetId;
+    set({ scoreWorkspace: wsPayload, activeSheetId: nextId });
+    if (nextId) {
+      await get().selectScoreSheet(nextId);
+    } else {
+      set({ activeSheet: null });
+    }
+  },
+
+  updateScoreKey: async (keyRoot: number, keyMode: KeyMode) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Updating key & refreshing score sheets..." });
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}/score/key`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ key_root: keyRoot, key_mode: keyMode }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const wsPayload: ScoreWorkspacePayload = await res.json();
+      set({ scoreWorkspace: wsPayload });
+      const activeId = get().activeSheetId;
+      if (activeId) {
+        await get().selectScoreSheet(activeId);
+      }
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  playScoreFromSec: (sec: number, stemId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    const clamped = Math.max(0, Math.min(cur.project.duration_sec, sec));
+    const mode = get().scoreAuditionMode;
+    const useStem = mode === "stem" && Boolean(audioEngine.getBuffer(stemId));
+    audioEngine.setMonitorMode(useStem ? "stems" : "original");
+    audioEngine.play(clamped, get().mix, useStem ? stemId : null);
+    set({ playing: true, playheadSec: clamped });
+    startPlayheadLoop(set, get);
+  },
+
+  toggleScorePlay: (stemId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    if (audioEngine.playing) {
+      const pos = audioEngine.getCurrentTime();
+      audioEngine.stop();
+      audioEngine.setPosition(pos);
+      set({ playing: false, playheadSec: pos });
+    } else {
+      get().playScoreFromSec(get().playheadSec, stemId);
     }
   },
 }));

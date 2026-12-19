@@ -12,6 +12,7 @@ from ..config import PASS_MODELS, SEPARATION_PRESETS, STEM_META
 from .export import router as export_router
 from .projects import router as projects_router
 from .refine import router as refine_router
+from .score import router as score_router
 
 STATIC_DIST = Path(__file__).resolve().parent.parent / "static_dist"
 
@@ -38,7 +39,7 @@ def create_app() -> FastAPI:
                     "id": "score",
                     "number": 2,
                     "label": "Score, Tab & Lyrics",
-                    "status": "planned",
+                    "status": "active",
                     "description": "Chords, strumming, Guitar/Bass TAB, MusicXML & vocal scripts (reads Finalized Stems).",
                 },
                 {
@@ -54,6 +55,7 @@ def create_app() -> FastAPI:
     app.include_router(projects_router)
     app.include_router(refine_router)
     app.include_router(export_router)
+    app.include_router(score_router)
 
     if STATIC_DIST.is_dir() and (STATIC_DIST / "index.html").exists():
         app.mount("/", StaticFiles(directory=str(STATIC_DIST), html=True), name="static")

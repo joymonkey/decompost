@@ -269,3 +269,178 @@ export interface RegionSelection {
   startSec: number;
   endSec: number;
 }
+
+// ---------------------------------------------------------------------------
+// Module 2: Score, Tab & Lyrics Types
+// ---------------------------------------------------------------------------
+
+export type ScoreFormat = "chords" | "tab";
+export type ChordDetail = "simple" | "standard" | "detailed";
+export type TabMode = "poly" | "lead";
+export type KeyMode = "major" | "minor";
+export type ScoreAuditionMode = "stem" | "mix";
+
+export interface ScoreFormatCatalogItem {
+  id: string;
+  label: string;
+  status: "active" | "planned";
+  description: string;
+}
+
+export interface ScoreStemOption {
+  id: string;
+  label: string;
+  role: string;
+  color: string;
+  rms_db: number;
+  recommended_formats: string[];
+  default_format: ScoreFormat;
+  default_tuning: string;
+  default_tab_mode: TabMode;
+  hint: string;
+}
+
+export interface ScoreSheetSettings {
+  capo: number;
+  chord_detail: ChordDetail;
+  tuning: string;
+  tab_mode: TabMode;
+  chord_overrides: Record<string, string>;
+  section_labels: Record<string, string>;
+}
+
+export interface ScoreSheetMeta {
+  id: string;
+  stem_id: string;
+  stem_label: string;
+  stem_role: string;
+  format: ScoreFormat;
+  title: string;
+  created_at: string;
+  updated_at: string;
+  settings: ScoreSheetSettings;
+}
+
+export interface ScoreWorkspaceState {
+  schema_version: number;
+  finalized_at_snapshot: string;
+  key_root: number;
+  key_mode: KeyMode;
+  key_detected: boolean;
+  sheets: ScoreSheetMeta[];
+}
+
+export interface ScoreTuningOption {
+  id: string;
+  label: string;
+  instrument: string;
+}
+
+export interface ScoreWorkspacePayload {
+  is_finalized: boolean;
+  has_unfinalized_edits: boolean;
+  manifest: {
+    project_id: string;
+    title: string;
+    finalized_at: string;
+    duration_sec: number;
+    rhythm: { bpm: number; time_signature: string; beat_times_sec: number[]; bar_times_sec: number[] };
+    stems: { id: string; label: string; role: string; path: string; rms_db: number }[];
+  } | null;
+  stem_options: ScoreStemOption[];
+  workspace: ScoreWorkspaceState;
+  formats: ScoreFormatCatalogItem[];
+  tunings: ScoreTuningOption[];
+  chord_details: { id: ChordDetail; label: string }[];
+  tab_modes: { id: TabMode; label: string }[];
+  note_names: string[];
+}
+
+export interface ChordVoicing {
+  frets: number[];
+  base_fret: number;
+  barre: number[] | null;
+}
+
+export interface ChordBarInfo {
+  bar_idx: number;
+  start_sec: number;
+  end_sec: number;
+  chords: string[];
+  strum: string[];
+}
+
+export interface ChordSectionInfo {
+  name: string;
+  start_bar: number;
+  end_bar: number;
+  start_sec: number;
+  end_sec: number;
+  strum_pattern: string[];
+  strum_feel: string;
+  progression_summary: string;
+  bars: ChordBarInfo[];
+}
+
+export interface ChordSheetPayload {
+  title: string;
+  project_id: string;
+  stem_id: string;
+  stem_label: string;
+  bpm: number;
+  time_sig: string;
+  key_name: string;
+  applied_capo: number;
+  suggested_capo: number;
+  capo_note: string;
+  duration: number;
+  total_bars: number;
+  primary_strum: string[];
+  primary_accents: boolean[];
+  primary_feel: string;
+  unique_chords: { label: string; voicing: ChordVoicing }[];
+  sections: ChordSectionInfo[];
+}
+
+export interface TabEventInfo {
+  step: number;
+  length: number;
+  string: number;
+  fret: number;
+  midi: number;
+  tech: string;
+}
+
+export interface TabBarInfo {
+  bar_idx: number;
+  start_sec: number;
+  end_sec: number;
+  chords: string[];
+  events: TabEventInfo[];
+}
+
+export interface TabPayload {
+  title: string;
+  project_id: string;
+  stem_id: string;
+  stem_label: string;
+  tuning_id: string;
+  tuning_label: string;
+  instrument: string;
+  clef: "treble" | "bass";
+  string_names: string[];
+  capo: number;
+  tab_mode: TabMode;
+  bpm: number;
+  key_name: string;
+  total_bars: number;
+  note_count: number;
+  bars: TabBarInfo[];
+}
+
+export interface ScoreSheetDetailPayload {
+  meta: ScoreSheetMeta;
+  chords: ChordSheetPayload | null;
+  tab: TabPayload | null;
+  workspace?: ScoreWorkspacePayload;
+}
