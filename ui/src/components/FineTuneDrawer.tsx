@@ -6,14 +6,14 @@ const PASS_TITLES: Record<string, string> = {
   root_4s: "Core 4-Stem Pass (Vocals / Drums / Bass / Accompaniment)",
   accomp_6s: "Accompaniment Sub-Split (Guitar / Piano / Other)",
   vocals_kara: "Vocal Harmony Split (Lead Vocals / Backing Vocals)",
-  other_2s: "Other Sub-Split (Synth Lead & Plucks / Strings & Pads)",
+  other_2s: "Other Sub-Split (Winds / Synths & Pads / FX)",
 };
 
 const PASS_SHORT_LABELS: Record<string, string> = {
   root_4s: "Core 4-Stem",
   accomp_6s: "Guitar/Keys/Other",
   vocals_kara: "Lead/Backing Vox",
-  other_2s: "Synths / Strings",
+  other_2s: "Other Sub-Split",
 };
 
 export function FineTuneDrawer() {

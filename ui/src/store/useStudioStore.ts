@@ -115,6 +115,8 @@ interface StudioStore {
     splitPresetId?: string;
     expandPasses?: string[];
     highPrecision?: boolean;
+    modelId?: string;
+    passModels?: Record<string, string>;
     bleedExtracts: { bleed_type: BleedType; destination_stem: string | null; strength: number }[];
   }) => Promise<void>;
   extractBleed: (
@@ -124,6 +126,13 @@ interface StudioStore {
     strength: number
   ) => Promise<void>;
   removeBleedExtract: (extractId: string) => Promise<void>;
+  applyDereverb: (params: {
+    sourceStem: string;
+    modelId: string;
+    destinationStem: string | null;
+    strength: number;
+  }) => Promise<void>;
+  removeDereverb: (dereverbId: string) => Promise<void>;
   restoreSuppressedStem: (stemId: string) => Promise<void>;
   hideForcedStem: (stemId: string) => Promise<void>;
   mergeStem: (fromStem: string, toStem: string) => Promise<void>;
@@ -746,6 +755,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     splitPresetId,
     expandPasses,
     highPrecision,
+    modelId,
+    passModels,
     bleedExtracts,
   }) => {
     const cur = get().current;
@@ -768,6 +779,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
             split_preset_id: splitPresetId ?? null,
             expand_passes: expandPasses ?? null,
             high_precision: Boolean(highPrecision),
+            model_id: modelId ?? null,
+            pass_models: passModels ?? null,
             bleed_extracts: bleedExtracts,
           }),
         }
@@ -825,6 +838,50 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       const res = await fetch(`/api/projects/${cur.project.project_id}/extract-bleed/${extractId}`, {
         method: "DELETE",
       });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  applyDereverb: async ({ sourceStem, modelId, destinationStem, strength }) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ inspectResult: null });
+    const res = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}/dereverb`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        source_stem: sourceStem,
+        model_id: modelId,
+        destination_stem: destinationStem,
+        strength,
+      }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const { job } = await res.json();
+    set({ activeJob: job });
+    await pollJobUntilDone(job.job_id, (j) => set({ activeJob: j }));
+    const finished = get().activeJob;
+    set({ activeJob: null });
+    if (finished?.status === "failed") {
+      throw new Error(finished.error || "De-Reverb / De-Echo failed");
+    }
+    const fresh = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}`);
+    if (fresh.ok) {
+      await applyUpdatedProjectPayload(await fresh.json(), set, get);
+    }
+  },
+
+  removeDereverb: async (dereverbId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Removing de-reverb / de-echo..." });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/dereverbs/${encodeURIComponent(dereverbId)}`,
+        { method: "DELETE" }
+      );
       if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
     } finally {
       set({ busyMessage: "" });

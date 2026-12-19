@@ -24,8 +24,9 @@ STEM_META: dict[str, dict] = {
     "guitar": {"label": "Guitar", "role": "guitar", "color": "#34d399", "order": 41},
     "piano": {"label": "Piano / Keys", "role": "keys", "color": "#38bdf8", "order": 42},
     "other": {"label": "Other (Synth/Strings)", "role": "synth_other", "color": "#818cf8", "order": 43},
-    "other_synths": {"label": "Synth Lead / Plucks", "role": "synth.lead_plucks", "color": "#2dd4bf", "order": 44},
-    "other_pads": {"label": "Strings / Sustained Pads", "role": "synth.pads_strings", "color": "#818cf8", "order": 45},
+    "other_winds": {"label": "Winds / Brass / Flute", "role": "winds_brass", "color": "#f59e0b", "order": 44},
+    "other_synths": {"label": "Synth Lead / Plucks", "role": "synth.lead_plucks", "color": "#2dd4bf", "order": 45},
+    "other_pads": {"label": "Strings / Pads / FX", "role": "synth.pads_strings", "color": "#818cf8", "order": 46},
 }
 
 # Thresholds for auto-pruning empty/absent stems (e.g. silent Guitar stem on a synth-only song)
@@ -38,6 +39,35 @@ PASS_RESIDUAL_SINK: dict[str, str] = {
     "accomp_6s": "other",
     "vocals_kara": "backing_vocals",
     "other_2s": "other_pads",
+}
+
+# Available De-Reverb / De-Echo models (non-destructive per-stem cleanup)
+DEREVERB_MODELS: list[dict] = [
+    {
+        "id": "dereverb-echo_mel_band_roformer_sdr_13.4843_v2.ckpt",
+        "label": "Mel-Band RoFormer De-Reverb & De-Echo V2 (Best Quality)",
+        "description": "Removes dub echo, room reverb & delay tails cleanly from vocals or instruments.",
+    },
+    {
+        "id": "UVR-DeEcho-DeReverb.pth",
+        "label": "UVR De-Echo & De-Reverb (Fast)",
+        "description": "Fast VR neural de-echo/de-reverb for quick cleanup.",
+    },
+]
+
+# Required download filenames per model ID inside MODELS_DIR
+MODEL_DOWNLOAD_FILES: dict[str, list[str]] = {
+    "BS-Roformer-SW.ckpt": ["BS-Roformer-SW.ckpt", "BS-Roformer-SW.yaml"],
+    "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt": [
+        "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+        "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956_config.yaml",
+    ],
+    "dereverb-echo_mel_band_roformer_sdr_13.4843_v2.ckpt": [
+        "dereverb-echo_mel_band_roformer_sdr_13.4843_v2.ckpt",
+        "config_dereverb-echo_mel_band_roformer_sdr_13.4843_v2.yaml",
+    ],
+    "UVR-DeEcho-DeReverb.pth": ["UVR-DeEcho-DeReverb.pth"],
+    "17_HP-Wind_Inst-UVR.pth": ["17_HP-Wind_Inst-UVR.pth"],
 }
 
 # Available AI models per separation pass
@@ -53,6 +83,11 @@ PASS_MODELS: dict[str, list[dict]] = {
             "label": "HTDemucs v4 Fine-Tuned (4x Ensemble)",
             "description": "4-bag fine-tuned ensemble — sharper transient & guitar/vocal separation (~3x slower).",
         },
+        {
+            "id": "BS-Roformer-SW.ckpt",
+            "label": "BS-RoFormer SW (6-Stem Transformer Backbone)",
+            "description": "Band-Split RoFormer transformer — high-accuracy 4-stem core (vocals, drums, bass, accompaniment).",
+        },
     ],
     "accomp_6s": [
         {
@@ -60,8 +95,18 @@ PASS_MODELS: dict[str, list[dict]] = {
             "label": "HTDemucs 6-Stem (Wiener Projected)",
             "description": "Sub-splits Accompaniment into Guitar, Piano/Keys, and Other with zero vocal/drum bleed.",
         },
+        {
+            "id": "BS-Roformer-SW.ckpt",
+            "label": "BS-RoFormer SW 6-Stem (Best Guitar / Organ & Keys / Other)",
+            "description": "Band-Split RoFormer 6-stem model — routes organs & keys cleanly and separates guitar more accurately than HTDemucs 6s.",
+        },
     ],
     "vocals_kara": [
+        {
+            "id": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
+            "label": "Mel-Band RoFormer Karaoke (Best for Harmonies & Mono Mixes)",
+            "description": "State-of-the-art RoFormer lead/backing vocal separation — handles tight harmonies even in narrow/vintage mixes.",
+        },
         {
             "id": "UVR_MDXNET_KARA_2.onnx",
             "label": "UVR MDX-Net Karaoke 2",
@@ -83,6 +128,11 @@ PASS_MODELS: dict[str, list[dict]] = {
             "id": "stereo_mid_side",
             "label": "Center Foreground Synth vs. Wide Stereo Pads",
             "description": "Separates center-focused lead synth lines from wide stereo-chorused pads and ambient beds.",
+        },
+        {
+            "id": "17_HP-Wind_Inst-UVR.pth",
+            "label": "UVR Wind & Brass Extractor (Neural — Flute / Horns vs. Synths & FX)",
+            "description": "Neural VR model separating wind, flute, and brass instruments from synths, pads, and FX.",
         },
     ],
 }
@@ -117,8 +167,8 @@ SEPARATION_PRESETS: list[dict] = [
         "description": "Fine-Tuned 4x Demucs + Lead/Backing Vocals + Guitar, Piano/Keys & Other.",
         "passes": {
             "root_4s": "htdemucs_ft",
-            "accomp_6s": "htdemucs_6s",
-            "vocals_kara": "UVR_MDXNET_KARA_2.onnx",
+            "accomp_6s": "BS-Roformer-SW.ckpt",
+            "vocals_kara": "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt",
         },
     },
 ]

@@ -27,12 +27,18 @@ def analyze_stem_contents(
 ) -> dict:
     """Fast (~0.4-0.8s) acoustic inspection of a single stem to preview likely sub-stems & mixed-in bleed."""
     mono = stem_audio.mean(axis=0) if stem_audio.ndim > 1 else stem_audio
-    # Analyze up to 60 seconds evenly sampled from the middle/active body for sub-second speed
+    # Sample 6 evenly spaced 10-second windows across the full track so intros/outros aren't missed
     max_len = SR * 60
     if len(mono) > max_len:
-        start = max(0, (len(mono) - max_len) // 2)
-        seg_mono = mono[start:start + max_len]
-        seg_stereo = stem_audio[:, start:start + max_len] if stem_audio.ndim > 1 else np.stack([seg_mono, seg_mono])
+        n_slices = 6
+        slice_len = SR * 10
+        max_start = len(mono) - slice_len
+        starts = [int(round(i * max_start / (n_slices - 1))) for i in range(n_slices)]
+        seg_mono = np.concatenate([mono[s:s + slice_len] for s in starts])
+        if stem_audio.ndim > 1:
+            seg_stereo = np.concatenate([stem_audio[:, s:s + slice_len] for s in starts], axis=1)
+        else:
+            seg_stereo = np.stack([seg_mono, seg_mono])
     else:
         seg_mono = mono
         seg_stereo = stem_audio if stem_audio.ndim > 1 else np.stack([seg_mono, seg_mono])
@@ -69,6 +75,7 @@ def analyze_stem_contents(
     # 1. Proposed sub-split child stems (if this stem supports Sub-Split)
     subsplit_targets: list[dict] = []
     recommended_preset: str | None = None
+    recommended_model_id: str | None = None
     recommendation_reason: str = ""
     suggested_expansions: list[str] = []
     tree_children: dict[str, list[dict]] = {}
@@ -174,6 +181,7 @@ def analyze_stem_contents(
         }
     elif can_subsplit and stem_id == "accompaniment":
         # Heuristic indicators for Guitar, Piano/Keys, and Synths/Strings
+        recommended_model_id = "BS-Roformer-SW.ckpt" if sustain_ratio >= 0.45 else "htdemucs_6s"
         guitar_sc = min(1.0, (low_mid_share * 1.1 + mid_share * 0.9) * (0.4 + perc_ratio * 1.8))
         piano_sc = min(1.0, (mid_share * 1.0 + high_share * 0.6) * (0.35 + perc_ratio * 1.6))
         other_sc = min(1.0, sustain_ratio * 0.95 + (mid_share + low_mid_share) * 0.5)
@@ -195,6 +203,11 @@ def analyze_stem_contents(
                 }
             )
     elif can_subsplit and stem_id == "other":
+        recommended_model_id = (
+            "17_HP-Wind_Inst-UVR.pth"
+            if (sustain_ratio >= 0.65 and stereo_width < 0.25)
+            else "hpss_lead_pad"
+        )
         syn_sc = min(1.0, perc_ratio * 2.1 + high_share * 0.8 + (1.0 - stereo_width) * 0.25)
         pad_sc = min(1.0, sustain_ratio * 0.95 + stereo_width * 0.4)
         for cid, sc, note in (
@@ -214,6 +227,7 @@ def analyze_stem_contents(
                 }
             )
     elif can_subsplit and stem_id == "vocals":
+        recommended_model_id = "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"
         lead_sc = min(1.0, (1.0 - stereo_width) * 0.95 + mid_share * 0.5)
         back_sc = min(1.0, stereo_width * 1.8 + high_share * 0.5)
         for cid, sc, note in (
@@ -297,6 +311,7 @@ def analyze_stem_contents(
         "subsplit_targets": subsplit_targets,
         "mixed_in_bleed": mixed_in_bleed,
         "recommended_preset": recommended_preset,
+        "recommended_model_id": recommended_model_id,
         "recommendation_reason": recommendation_reason,
         "suggested_expansions": suggested_expansions,
         "tree_children": tree_children,

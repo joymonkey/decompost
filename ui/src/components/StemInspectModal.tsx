@@ -1,14 +1,22 @@
-import { ChevronDown, ChevronRight, Gauge, GitBranch, ShieldAlert, Sparkles, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Gauge, GitBranch, ShieldAlert, Sparkles, Waves, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
-import { BleedType } from "../types";
+import { BleedType, SubsplitCandidate } from "../types";
+
+const STEM_TO_PASS: Record<string, string> = {
+  accompaniment: "accomp_6s",
+  vocals: "vocals_kara",
+  other: "other_2s",
+};
 
 export function StemInspectModal() {
   const result = useStudioStore((s) => s.inspectResult);
   const current = useStudioStore((s) => s.current);
+  const meta = useStudioStore((s) => s.meta);
   const uiMode = useStudioStore((s) => s.uiMode);
   const closeInspectModal = useStudioStore((s) => s.closeInspectModal);
   const applyInspectActions = useStudioStore((s) => s.applyInspectActions);
+  const applyDereverb = useStudioStore((s) => s.applyDereverb);
 
   // Regular stem inspect state
   const [doSubsplit, setDoSubsplit] = useState(true);
@@ -16,20 +24,41 @@ export function StemInspectModal() {
   const [checkedBleeds, setCheckedBleeds] = useState<BleedType[]>([]);
   const [bleedDest, setBleedDest] = useState<Record<string, string>>({});
   const [bleedStrength, setBleedStrength] = useState(0.85);
+  const [selectedModelId, setSelectedModelId] = useState<string>("");
+
+  // De-Reverb / De-Echo state
+  const [dereverbModelId, setDereverbModelId] = useState<string>("");
+  const [dereverbDest, setDereverbDest] = useState<string>("__remove__");
+  const [dereverbStrength, setDereverbStrength] = useState<number>(0.85);
 
   // Full Mix 3-level expandable instrument tree state (always starts cleanly collapsed at 4 core stems)
   const [expandVocals, setExpandVocals] = useState(false);
   const [expandAccomp, setExpandAccomp] = useState(false);
   const [expandOther, setExpandOther] = useState(false);
   const [highPrecision, setHighPrecision] = useState(false);
+  const [fullMixVocalsModel, setFullMixVocalsModel] = useState<string>("UVR_MDXNET_KARA_2.onnx");
+  const [fullMixAccompModel, setFullMixAccompModel] = useState<string>("htdemucs_6s");
+  const [fullMixOtherModel, setFullMixOtherModel] = useState<string>("hpss_lead_pad");
   const [leafChecked, setLeafChecked] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!result) return;
     setDoSubsplit(result.can_subsplit);
-    setCheckedStems(
-      result.subsplit_targets.filter((t) => t.default_checked).map((t) => t.id)
-    );
+    const passId = STEM_TO_PASS[result.stem_id];
+    const passModels = passId ? meta?.pass_models[passId] || [] : [];
+    const defaultModel =
+      (result.recommended_model_id && passModels.some((m) => m.id === result.recommended_model_id)
+        ? result.recommended_model_id
+        : passModels[0]?.id) || "";
+    setSelectedModelId(defaultModel);
+
+    if (result.stem_id === "other" && defaultModel === "17_HP-Wind_Inst-UVR.pth") {
+      setCheckedStems(["other_winds", "other_pads"]);
+    } else {
+      setCheckedStems(
+        result.subsplit_targets.filter((t) => t.default_checked).map((t) => t.id)
+      );
+    }
     setCheckedBleeds([]);
     const destMap: Record<string, string> = {};
     for (const b of result.mixed_in_bleed) {
@@ -37,11 +66,23 @@ export function StemInspectModal() {
     }
     setBleedDest(destMap);
 
+    const drModels = meta?.dereverb_models || [];
+    setDereverbModelId(drModels[0]?.id || "");
+    setDereverbDest("__remove__");
+    setDereverbStrength(0.85);
+
     // Reset Full Mix tree to collapsed 4-stem default with all leaves checked
     setExpandVocals(false);
     setExpandAccomp(false);
     setExpandOther(false);
     setHighPrecision(false);
+    setFullMixVocalsModel("UVR_MDXNET_KARA_2.onnx");
+    setFullMixAccompModel("htdemucs_6s");
+    setFullMixOtherModel(
+      result.summary.sustained_pct >= 65 && result.summary.stereo_width_pct < 25
+        ? "17_HP-Wind_Inst-UVR.pth"
+        : "hpss_lead_pad"
+    );
     setLeafChecked({
       vocals: true,
       lead_vocals: true,
@@ -52,17 +93,75 @@ export function StemInspectModal() {
       guitar: true,
       piano: true,
       other: true,
+      other_winds: true,
       other_synths: true,
       other_pads: true,
     });
-  }, [result]);
+  }, [result, meta]);
 
   if (!result || !current) return null;
 
   const isFullMix = result.stem_id === "full_mix";
+  const subPassId = STEM_TO_PASS[result.stem_id];
+  const subPassModels = subPassId ? meta?.pass_models[subPassId] || [] : [];
+  const dereverbModels = meta?.dereverb_models || [];
   const otherActiveStems = current.project.active_stems.filter((s) => s.id !== result.stem_id);
   const suggested = new Set(result.suggested_expansions || []);
   const treeChildren = result.tree_children || {};
+
+  // Preview targets dynamically reflect neural Wind/Brass extractor vs DSP Synth/Pads split on `other`
+  const effectiveSubsplitTargets: SubsplitCandidate[] =
+    result.stem_id === "other" && selectedModelId === "17_HP-Wind_Inst-UVR.pth"
+      ? [
+          {
+            id: "other_winds",
+            label: "Winds / Brass / Flute",
+            color: "#f59e0b",
+            score: 0.7,
+            confidence: "strong",
+            default_checked: true,
+            note: "Isolated flute, horns, sax, trumpet & wind instruments",
+          },
+          {
+            id: "other_pads",
+            label: "Strings / Pads / FX",
+            color: "#818cf8",
+            score: 0.7,
+            confidence: "strong",
+            default_checked: true,
+            note: "Remaining synths, strings, pads & atmospheric FX",
+          },
+        ]
+      : result.subsplit_targets;
+
+  const handleModelChange = (nextModelId: string) => {
+    setSelectedModelId(nextModelId);
+    if (result.stem_id === "other") {
+      setCheckedStems(
+        nextModelId === "17_HP-Wind_Inst-UVR.pth"
+          ? ["other_winds", "other_pads"]
+          : result.subsplit_targets.filter((t) => t.default_checked).map((t) => t.id)
+      );
+    }
+  };
+
+  const fullMixOtherChildren =
+    fullMixOtherModel === "17_HP-Wind_Inst-UVR.pth"
+      ? [
+          {
+            id: "other_winds",
+            label: "Winds / Brass / Flute",
+            color: "#f59e0b",
+            note: "Isolated flute, horns, sax, trumpet & wind instruments",
+          },
+          {
+            id: "other_pads",
+            label: "Strings / Pads / FX",
+            color: "#818cf8",
+            note: "Remaining synths, strings, pads & atmospheric FX",
+          },
+        ]
+      : treeChildren.other || [];
 
   // Compute active leaf stems for Full Mix based on current expansion toggles
   const fullMixLeafIds: string[] = [];
@@ -71,7 +170,7 @@ export function StemInspectModal() {
     fullMixLeafIds.push("drums", "bass");
     if (expandAccomp) {
       fullMixLeafIds.push("guitar", "piano");
-      fullMixLeafIds.push(...(expandOther ? ["other_synths", "other_pads"] : ["other"]));
+      fullMixLeafIds.push(...(expandOther ? fullMixOtherChildren.map((g) => g.id) : ["other"]));
     } else {
       fullMixLeafIds.push("accompaniment");
     }
@@ -118,15 +217,26 @@ export function StemInspectModal() {
     if (!hasActions) return;
     if (isFullMix) {
       const expandPasses: string[] = [];
-      if (expandVocals) expandPasses.push("vocals_kara");
-      if (expandAccomp) expandPasses.push("accomp_6s");
-      if (expandAccomp && expandOther) expandPasses.push("other_2s");
+      const passModels: Record<string, string> = {};
+      if (expandVocals) {
+        expandPasses.push("vocals_kara");
+        if (fullMixVocalsModel) passModels["vocals_kara"] = fullMixVocalsModel;
+      }
+      if (expandAccomp) {
+        expandPasses.push("accomp_6s");
+        if (fullMixAccompModel) passModels["accomp_6s"] = fullMixAccompModel;
+      }
+      if (expandAccomp && expandOther) {
+        expandPasses.push("other_2s");
+        if (fullMixOtherModel) passModels["other_2s"] = fullMixOtherModel;
+      }
       applyInspectActions({
         stemId: "full_mix",
         doSubsplit: true,
         keepStems: selectedFullMixLeaves,
         expandPasses,
         highPrecision,
+        passModels: Object.keys(passModels).length > 0 ? passModels : undefined,
         bleedExtracts: [],
       });
       return;
@@ -144,6 +254,7 @@ export function StemInspectModal() {
       stemId: result.stem_id,
       doSubsplit: willSubsplit,
       keepStems: willSubsplit ? checkedStems : undefined,
+      modelId: willSubsplit && selectedModelId ? selectedModelId : undefined,
       bleedExtracts,
     });
   };
@@ -256,6 +367,26 @@ export function StemInspectModal() {
                       {/* LEVEL 2 CHILDREN: Vocals -> Lead / Backing */}
                       {isVoc && expandVocals && (
                         <div className="tree-children">
+                          {(meta?.pass_models["vocals_kara"] || []).length > 0 && (
+                            <label
+                              className="ctrl-inline"
+                              style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
+                            >
+                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                              <select
+                                className="rescue-select"
+                                style={{ flex: 1, maxWidth: 360 }}
+                                value={fullMixVocalsModel}
+                                onChange={(e) => setFullMixVocalsModel(e.target.value)}
+                              >
+                                {(meta?.pass_models["vocals_kara"] || []).map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
                           {(treeChildren.vocals || []).map((c) => {
                             const cChecked = leafChecked[c.id] !== false;
                             return (
@@ -276,9 +407,29 @@ export function StemInspectModal() {
                         </div>
                       )}
 
-                      {/* LEVEL 2 CHILDREN: Accompaniment -> Guitar / Piano / Other (+ LEVEL 3 Other -> Synth / Strings) */}
+                      {/* LEVEL 2 CHILDREN: Accompaniment -> Guitar / Piano / Other (+ LEVEL 3 Other -> Winds / Synths & Pads) */}
                       {isAcc && expandAccomp && (
                         <div className="tree-children">
+                          {(meta?.pass_models["accomp_6s"] || []).length > 0 && (
+                            <label
+                              className="ctrl-inline"
+                              style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
+                            >
+                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                              <select
+                                className="rescue-select"
+                                style={{ flex: 1, maxWidth: 360 }}
+                                value={fullMixAccompModel}
+                                onChange={(e) => setFullMixAccompModel(e.target.value)}
+                              >
+                                {(meta?.pass_models["accomp_6s"] || []).map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.label}
+                                  </option>
+                                ))}
+                              </select>
+                            </label>
+                          )}
                           {(treeChildren.accompaniment || []).map((c) => {
                             const isOther = c.id === "other";
                             const otherExp = isOther && expandOther;
@@ -314,7 +465,7 @@ export function StemInspectModal() {
                                       onClick={() => setExpandOther(!expandOther)}
                                     >
                                       {otherExp ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                                      <span>{otherExp ? "Collapse" : "+ Split Synth & Strings"}</span>
+                                      <span>{otherExp ? "Collapse" : "+ Split Winds / Synths & Pads"}</span>
                                       {otherSuggested && !otherExp && (
                                         <span className="suggested-pill">Suggested</span>
                                       )}
@@ -322,10 +473,30 @@ export function StemInspectModal() {
                                   )}
                                 </div>
 
-                                {/* LEVEL 3 CHILDREN: Other -> Synth Lead / Strings & Pads */}
+                                {/* LEVEL 3 CHILDREN: Other -> Winds/Brass/Flute or Synth Lead / Strings & Pads */}
                                 {otherExp && (
                                   <div className="tree-children tree-children-l3">
-                                    {(treeChildren.other || []).map((g) => {
+                                    {(meta?.pass_models["other_2s"] || []).length > 0 && (
+                                      <label
+                                        className="ctrl-inline"
+                                        style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
+                                      >
+                                        <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                                        <select
+                                          className="rescue-select"
+                                          style={{ flex: 1, maxWidth: 340 }}
+                                          value={fullMixOtherModel}
+                                          onChange={(e) => setFullMixOtherModel(e.target.value)}
+                                        >
+                                          {(meta?.pass_models["other_2s"] || []).map((m) => (
+                                            <option key={m.id} value={m.id}>
+                                              {m.label}
+                                            </option>
+                                          ))}
+                                        </select>
+                                      </label>
+                                    )}
+                                    {fullMixOtherChildren.map((g) => {
                                       const gChecked = leafChecked[g.id] !== false;
                                       return (
                                         <label key={g.id} className={`tree-row tree-child-row ${gChecked ? "checked" : ""}`}>
@@ -367,7 +538,7 @@ export function StemInspectModal() {
                   <strong style={{ fontSize: 12.5 }}>Separation Precision</strong>
                   <div className="small-note">
                     {highPrecision
-                      ? "4× fine-tuned Demucs ensemble — sharpest separation (~3× slower)"
+                      ? "HTDemucs 4× + BS-RoFormer SW + Mel-Band RoFormer Karaoke — sharpest separation"
                       : "Fast & balanced HTDemucs v4 — great for quick exploration"}
                   </div>
                 </div>
@@ -376,14 +547,22 @@ export function StemInspectModal() {
                 <button
                   type="button"
                   className={`mode-btn ${!highPrecision ? "active" : ""}`}
-                  onClick={() => setHighPrecision(false)}
+                  onClick={() => {
+                    setHighPrecision(false);
+                    setFullMixVocalsModel("UVR_MDXNET_KARA_2.onnx");
+                    setFullMixAccompModel("htdemucs_6s");
+                  }}
                 >
                   Standard (Fast)
                 </button>
                 <button
                   type="button"
                   className={`mode-btn ${highPrecision ? "active" : ""}`}
-                  onClick={() => setHighPrecision(true)}
+                  onClick={() => {
+                    setHighPrecision(true);
+                    setFullMixVocalsModel("mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt");
+                    setFullMixAccompModel("BS-Roformer-SW.ckpt");
+                  }}
                 >
                   High Precision (4×)
                 </button>
@@ -496,33 +675,143 @@ export function StemInspectModal() {
                     : "Sub-split disabled — only the checked bleed cleanup above will run."}
                 </p>
                 {doSubsplit && (
-                  <div className="donor-list">
-                    {result.subsplit_targets.map((t) => {
-                      const checked = checkedStems.includes(t.id);
-                      return (
-                        <label key={t.id} className={`donor-row ${checked ? "checked" : ""}`}>
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => toggleKeep(t.id)}
-                          />
-                          <span className="stem-dot" style={{ backgroundColor: t.color }} />
-                          <div className="inspect-item-info">
-                            <strong>{t.label}</strong>
-                            <span className="small-note">{t.note}</span>
-                          </div>
-                          <span className={`conf-badge conf-${t.confidence}`}>
-                            {t.confidence === "strong"
-                              ? "Likely Present"
-                              : t.confidence === "moderate"
-                              ? "Possible"
-                              : "Faint / Unlikely"}
+                  <>
+                    {subPassModels.length > 0 && (
+                      <div style={{ marginBottom: 8 }}>
+                        <label className="ctrl-inline" style={{ width: "100%", justifyContent: "space-between", gap: 8 }}>
+                          <span style={{ whiteSpace: "nowrap" }}>
+                            AI Model:
+                            {result.recommended_model_id && selectedModelId === result.recommended_model_id && (
+                              <span className="suggested-pill" style={{ marginLeft: 6 }}>Recommended</span>
+                            )}
                           </span>
+                          <select
+                            className="rescue-select"
+                            style={{ flex: 1, maxWidth: 380 }}
+                            value={selectedModelId}
+                            onChange={(e) => handleModelChange(e.target.value)}
+                          >
+                            {subPassModels.map((m) => (
+                              <option key={m.id} value={m.id}>
+                                {m.label}
+                              </option>
+                            ))}
+                          </select>
                         </label>
-                      );
-                    })}
-                  </div>
+                      </div>
+                    )}
+                    <div className="donor-list">
+                      {effectiveSubsplitTargets.map((t) => {
+                        const checked = checkedStems.includes(t.id);
+                        return (
+                          <label key={t.id} className={`donor-row ${checked ? "checked" : ""}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleKeep(t.id)}
+                            />
+                            <span className="stem-dot" style={{ backgroundColor: t.color }} />
+                            <div className="inspect-item-info">
+                              <strong>{t.label}</strong>
+                              <span className="small-note">{t.note}</span>
+                            </div>
+                            <span className={`conf-badge conf-${t.confidence}`}>
+                              {t.confidence === "strong"
+                                ? "Likely Present"
+                                : t.confidence === "moderate"
+                                ? "Possible"
+                                : "Faint / Unlikely"}
+                            </span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </>
                 )}
+              </div>
+            )}
+
+            {/* SECTION 3: NEURAL DE-REVERB / DE-ECHO */}
+            {dereverbModels.length > 0 && (
+              <div className="inspect-section">
+                <div className="inspect-section-head">
+                  <Waves size={15} />
+                  <strong>De-Reverb / De-Echo (Neural)</strong>
+                </div>
+                <p className="card-desc">
+                  Separate dry performance from dub echo, delay tails, and room reverb on{" "}
+                  <strong>{result.label}</strong> (non-destructive &amp; undoable).
+                </p>
+
+                <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                  <label className="ctrl-inline" style={{ width: "100%", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ whiteSpace: "nowrap" }}>Model:</span>
+                    <select
+                      className="rescue-select"
+                      style={{ flex: 1, maxWidth: 380 }}
+                      value={dereverbModelId}
+                      onChange={(e) => setDereverbModelId(e.target.value)}
+                    >
+                      {dereverbModels.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  <label className="ctrl-inline" style={{ width: "100%", justifyContent: "space-between", gap: 8 }}>
+                    <span style={{ whiteSpace: "nowrap" }}>Echo / Reverb Routing:</span>
+                    <select
+                      className="rescue-select"
+                      style={{ flex: 1, maxWidth: 380 }}
+                      value={dereverbDest}
+                      onChange={(e) => setDereverbDest(e.target.value)}
+                    >
+                      <option value="__remove__">Remove cleanly (to Residual)</option>
+                      {otherActiveStems.map((s) => (
+                        <option key={s.id} value={s.id}>
+                          Route echo/reverb to {s.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+
+                  {uiMode === "advanced" && (
+                    <label className="ctrl-inline">
+                      <span>
+                        Strength: <strong>{Math.round(dereverbStrength * 100)}%</strong>
+                      </span>
+                      <input
+                        type="range"
+                        min={0.2}
+                        max={1.0}
+                        step={0.05}
+                        value={dereverbStrength}
+                        onChange={(e) => setDereverbStrength(parseFloat(e.target.value))}
+                      />
+                    </label>
+                  )}
+
+                  <div style={{ display: "flex", justifyContent: "flex-end" }}>
+                    <button
+                      type="button"
+                      className="btn btn-outline btn-sm"
+                      disabled={!dereverbModelId}
+                      onClick={() =>
+                        applyDereverb({
+                          sourceStem: result.stem_id,
+                          modelId: dereverbModelId,
+                          destinationStem: dereverbDest === "__remove__" ? null : dereverbDest,
+                          strength: dereverbStrength,
+                        })
+                      }
+                    >
+                      <Waves size={13} />
+                      <span>Run De-Reverb / De-Echo</span>
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
           </>

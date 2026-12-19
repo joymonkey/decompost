@@ -32,6 +32,7 @@ export interface MetaPayload {
   version: string;
   presets: SeparationPreset[];
   pass_models: Record<string, ModelOption[]>;
+  dereverb_models?: ModelOption[];
   stem_meta: Record<string, { label: string; role: string; color: string; order: number }>;
   modules: ModuleInfo[];
 }
@@ -111,6 +112,16 @@ export interface BleedExtractPatch {
   label: string;
 }
 
+export interface DereverbPatch {
+  id: string;
+  source_stem: string;
+  model_id: string;
+  cache_key: string;
+  destination_stem: string | null;
+  strength: number;
+  label: string;
+}
+
 export interface SubsplitCandidate {
   id: string;
   label: string;
@@ -151,6 +162,7 @@ export interface StemInspectResult {
   subsplit_targets: SubsplitCandidate[];
   mixed_in_bleed: MixedBleedCandidate[];
   recommended_preset?: string | null;
+  recommended_model_id?: string | null;
   recommendation_reason?: string;
   suggested_expansions?: string[];
   tree_children?: Record<string, TreeChildSpec[]>;
@@ -206,6 +218,7 @@ export interface ProjectState {
   patches: RegionPatch[];
   rescues?: RescuePatch[];
   bleed_extracts?: BleedExtractPatch[];
+  dereverbs?: DereverbPatch[];
   merges?: Record<string, string>;
   hidden_stems?: string[];
   active_stems: StemTrack[];

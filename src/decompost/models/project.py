@@ -71,6 +71,16 @@ class BleedExtractPatch(BaseModel):
     label: str = ""
 
 
+class DereverbPatch(BaseModel):
+    id: str
+    source_stem: str
+    model_id: str
+    cache_key: str
+    destination_stem: str | None = None
+    strength: float = 0.85
+    label: str = ""
+
+
 class RhythmInfo(BaseModel):
     raw_bpm: float = 120.0
     bpm_multiplier: float = 1.0
@@ -112,6 +122,7 @@ class EditSnapshot(BaseModel):
     patches: list[RegionPatch]
     rescues: list[RescuePatch] = Field(default_factory=list)
     bleed_extracts: list[BleedExtractPatch] = Field(default_factory=list)
+    dereverbs: list[DereverbPatch] = Field(default_factory=list)
     merges: dict[str, str] = Field(default_factory=dict)
     hidden_stems: list[str] = Field(default_factory=list)
 
@@ -131,6 +142,7 @@ class ProjectState(BaseModel):
     patches: list[RegionPatch] = Field(default_factory=list)
     rescues: list[RescuePatch] = Field(default_factory=list)
     bleed_extracts: list[BleedExtractPatch] = Field(default_factory=list)
+    dereverbs: list[DereverbPatch] = Field(default_factory=list)
     merges: dict[str, str] = Field(default_factory=dict)
     hidden_stems: list[str] = Field(default_factory=list)
     active_stems: list[StemTrack] = Field(default_factory=list)
@@ -147,6 +159,7 @@ class ProjectState(BaseModel):
             patches=json.loads(json.dumps([p.model_dump() for p in self.patches])),
             rescues=json.loads(json.dumps([r.model_dump() for r in self.rescues])),
             bleed_extracts=json.loads(json.dumps([b.model_dump() for b in self.bleed_extracts])),
+            dereverbs=json.loads(json.dumps([d.model_dump() for d in self.dereverbs])),
             merges=dict(self.merges),
             hidden_stems=list(self.hidden_stems),
         )

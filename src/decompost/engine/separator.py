@@ -1,8 +1,11 @@
 """Multi-pass neural stem separator, raw pass cache, and deterministic stem tree renderer."""
 from __future__ import annotations
 
+import inspect
 import logging
 import os
+import re
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable
@@ -12,6 +15,8 @@ import numpy as np
 import soundfile as sf
 
 from ..config import (
+    DEREVERB_MODELS,
+    MODEL_DOWNLOAD_FILES,
     MODELS_DIR,
     PASS_MODELS,
     PASS_RESIDUAL_SINK,
@@ -22,6 +27,7 @@ from ..config import (
     STEM_META,
 )
 from ..models.project import (
+    DereverbPatch,
     PassId,
     PassState,
     ProjectState,
@@ -89,10 +95,174 @@ def write_wav(path: Path, stereo: np.ndarray) -> None:
 
 
 def _model_label(pass_id: str, model_id: str) -> str:
+    if pass_id == "dereverb":
+        for m in DEREVERB_MODELS:
+            if m["id"] == model_id:
+                return m["label"]
+        return model_id
     for m in PASS_MODELS.get(pass_id, []):
         if m["id"] == model_id:
             return m["label"]
     return model_id
+
+
+def _ensure_model_files(filenames: list[str], models_dir: Path | None = None) -> None:
+    """Download required model/config files into `models_dir` using reliable mirrors."""
+    if not filenames:
+        return
+    target_dir = models_dir or MODELS_DIR
+    target_dir.mkdir(parents=True, exist_ok=True)
+    for fn in filenames:
+        dest = target_dir / fn
+        if dest.exists() and dest.stat().st_size > 100:
+            continue
+        urls = [
+            f"https://github.com/nomadkaraoke/python-audio-separator/releases/download/model-configs/{fn}",
+            f"https://github.com/TRvlvr/model_repo/releases/download/all_public_uvr_models/{fn}",
+        ]
+        if fn == "BS-Roformer-SW.ckpt":
+            urls.append(
+                "https://huggingface.co/lainlives/audio-separator-models-old/resolve/main/BS-Roformer-SW.ckpt"
+            )
+        tmp = target_dir / f"{fn}.tmp"
+        last_err: Exception | None = None
+        for url in urls:
+            try:
+                log.info("Downloading model asset %s from %s ...", fn, url)
+                req = urllib.request.Request(url, headers={"User-Agent": "decompost"})
+                with urllib.request.urlopen(req, timeout=180) as resp, open(tmp, "wb") as out:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                if tmp.stat().st_size > 100:
+                    tmp.replace(dest)
+                    last_err = None
+                    break
+            except Exception as exc:
+                last_err = exc
+                tmp.unlink(missing_ok=True)
+        if last_err is not None or not dest.exists():
+            raise RuntimeError(f"Failed to download model file '{fn}': {last_err}")
+
+
+def _infer_roformer_chunked(
+    model,
+    audio: np.ndarray,
+    chunk_size: int = 588800,
+    num_overlap: int = 2,
+    device: str = "cpu",
+) -> np.ndarray:
+    """Run overlap-add chunked inference on a multi-stem RoFormer model.
+
+    Input `audio`: (2, N) float32. Returns `(S, 2, N)` float32 matching exact input length `N`.
+    """
+    import torch
+
+    n_channels, n_samples = audio.shape
+    if n_samples == 0:
+        num_stems = int(getattr(model, "num_stems", 6))
+        return np.zeros((num_stems, n_channels, 0), dtype=np.float32)
+
+    chunk_size = max(512, int(chunk_size))
+    step = max(512, chunk_size // max(1, int(num_overlap)))
+
+    # Smooth trapezoid fade window clamped above zero so edges never divide by zero
+    win = np.ones(chunk_size, dtype=np.float32)
+    fade = max(1, chunk_size // 10)
+    ramp = np.linspace(0.0, 1.0, fade, dtype=np.float32)
+    win[:fade] = ramp
+    win[-fade:] = ramp[::-1]
+    win = np.maximum(win, 1e-4)
+
+    if n_samples <= chunk_size:
+        starts = [0]
+    else:
+        starts = list(range(0, n_samples - chunk_size + 1, step))
+        if starts[-1] + chunk_size < n_samples:
+            starts.append(n_samples - chunk_size)
+
+    out_acc: np.ndarray | None = None
+    weight_acc = np.zeros(n_samples, dtype=np.float32)
+
+    model.eval()
+    with torch.no_grad():
+        for start in starts:
+            end = min(n_samples, start + chunk_size)
+            valid = end - start
+            chunk = audio[:, start:end]
+            if valid < chunk_size:
+                chunk = np.pad(chunk, ((0, 0), (0, chunk_size - valid)))
+            x = torch.from_numpy(chunk[None]).to(device)
+            if device == "cuda":
+                with torch.amp.autocast("cuda", dtype=torch.float16):
+                    pred = model(x)
+            else:
+                pred = model(x)
+            pred_np = pred[0].float().cpu().numpy()  # (S, 2, T_out)
+            if pred_np.ndim == 2:
+                pred_np = pred_np[None]
+            t_out = pred_np.shape[-1]
+            copy_len = min(valid, t_out)
+
+            if out_acc is None:
+                out_acc = np.zeros((pred_np.shape[0], pred_np.shape[1], n_samples), dtype=np.float32)
+
+            w = win[:copy_len]
+            out_acc[:, :, start:start + copy_len] += pred_np[:, :, :copy_len] * w[None, None, :]
+            weight_acc[start:start + copy_len] += w
+
+    assert out_acc is not None
+    out_acc /= np.maximum(weight_acc[None, None, :], 1e-8)
+    return out_acc.astype(np.float32)
+
+
+def _run_bs_roformer_sw_raw(audio: np.ndarray) -> dict[str, np.ndarray]:
+    """Run 6-stem BS-RoFormer-SW directly via PyTorch using audio-separator's BSRoformer class."""
+    import torch
+    import yaml
+    from audio_separator.separator.uvr_lib_v5.roformer.bs_roformer import BSRoformer
+
+    _ensure_model_files(MODEL_DOWNLOAD_FILES["BS-Roformer-SW.ckpt"], MODELS_DIR)
+    ckpt_path = MODELS_DIR / "BS-Roformer-SW.ckpt"
+    yaml_path = MODELS_DIR / "BS-Roformer-SW.yaml"
+
+    with open(yaml_path, encoding="utf-8") as f:
+        cfg = yaml.load(f, Loader=yaml.FullLoader)
+
+    valid_params = set(inspect.signature(BSRoformer.__init__).parameters.keys()) - {"self"}
+    model_kwargs = {k: v for k, v in cfg["model"].items() if k in valid_params}
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    model_kwargs["flash_attn"] = bool(model_kwargs.get("flash_attn", True) and torch.cuda.is_available())
+
+    log.info("Running BS-RoFormer SW (6-stem) on %s ...", device)
+    model = BSRoformer(**model_kwargs)
+    state = torch.load(str(ckpt_path), map_location="cpu", weights_only=False)
+    if isinstance(state, dict) and "state_dict" in state:
+        state = state["state_dict"]
+    cleaned_sd = {
+        (k[7:] if k.startswith("module.") else k): v
+        for k, v in state.items()
+    }
+    model.load_state_dict(cleaned_sd, strict=True)
+    model.to(device)
+    model.eval()
+
+    chunk_size = int(cfg.get("audio", {}).get("chunk_size", 588800))
+    num_overlap = int(cfg.get("inference", {}).get("num_overlap", 2))
+    instruments: list[str] = list(
+        cfg.get("training", {}).get("instruments", ["bass", "drums", "other", "vocals", "guitar", "piano"])
+    )
+
+    try:
+        out_arr = _infer_roformer_chunked(model, audio, chunk_size=chunk_size, num_overlap=num_overlap, device=device)
+    finally:
+        del model
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+    return {name: out_arr[i].astype(np.float32) for i, name in enumerate(instruments)}
 
 
 # --------------------------------------------------------------------------- Neural Model Adapters
@@ -116,14 +286,21 @@ def _run_demucs_raw(model_name: str, audio: np.ndarray) -> dict[str, np.ndarray]
     return {name: out[i].cpu().numpy().astype(np.float32) for i, name in enumerate(model.sources)}
 
 
-def _run_uvr_vocals_raw(vocals_audio: np.ndarray, model_id: str, scratch_dir: Path) -> dict[str, np.ndarray]:
+def _run_audio_separator_2stem(
+    audio: np.ndarray,
+    model_id: str,
+    scratch_dir: Path,
+    primary_tokens: tuple[str, ...],
+    secondary_tokens: tuple[str, ...],
+) -> tuple[np.ndarray, np.ndarray]:
+    """Generic 2-stem runner via audio-separator with reliable mirror prefetch and case-insensitive matching."""
     from audio_separator.separator import Separator
 
-    MODELS_DIR.mkdir(parents=True, exist_ok=True)
+    _ensure_model_files(MODEL_DOWNLOAD_FILES.get(model_id, []), MODELS_DIR)
     scratch_dir.mkdir(parents=True, exist_ok=True)
-    in_wav = scratch_dir / "_vocals_in.wav"
-    write_wav(in_wav, vocals_audio)
-    n_samples = vocals_audio.shape[1]
+    in_wav = scratch_dir / "_sep_in.wav"
+    write_wav(in_wav, audio)
+    n_samples = audio.shape[1]
 
     sep = Separator(
         log_level=logging.WARNING,
@@ -134,30 +311,77 @@ def _run_uvr_vocals_raw(vocals_audio: np.ndarray, model_id: str, scratch_dir: Pa
     sep.load_model(model_id)
     outs = sep.separate(str(in_wav))
 
-    lead_f, back_f = None, None
-    for fn in outs:
-        full = Path(fn) if os.path.isabs(fn) else (scratch_dir / fn)
-        if "(Vocals)" in fn:
-            lead_f = full
-        elif "(Instrumental)" in fn:
-            back_f = full
+    primary_f: Path | None = None
+    secondary_f: Path | None = None
+    out_paths = [Path(fn) if os.path.isabs(fn) else (scratch_dir / fn) for fn in outs]
+
+    for full in out_paths:
+        low = full.name.lower()
+        if primary_f is None and any(tok in low for tok in primary_tokens):
+            primary_f = full
+        elif secondary_f is None and any(tok in low for tok in secondary_tokens):
+            secondary_f = full
+
+    if len(out_paths) == 2:
+        if primary_f is not None and secondary_f is None:
+            secondary_f = next(p for p in out_paths if p != primary_f)
+        elif secondary_f is not None and primary_f is None:
+            primary_f = next(p for p in out_paths if p != secondary_f)
 
     try:
         in_wav.unlink(missing_ok=True)
     except OSError:
         pass
 
-    if not lead_f or not back_f:
-        return {"lead_vocals": vocals_audio.copy(), "backing_vocals": np.zeros_like(vocals_audio)}
+    if not primary_f or not secondary_f:
+        for f in out_paths:
+            try:
+                f.unlink(missing_ok=True)
+            except OSError:
+                pass
+        return audio.copy(), np.zeros_like(audio)
 
-    lead = load_stereo_44k(lead_f, n_samples)
-    back = load_stereo_44k(back_f, n_samples)
-    for f in (lead_f, back_f):
+    primary_arr = load_stereo_44k(primary_f, n_samples)
+    secondary_arr = load_stereo_44k(secondary_f, n_samples)
+    for f in out_paths:
         try:
             f.unlink(missing_ok=True)
         except OSError:
             pass
+    return primary_arr, secondary_arr
+
+
+def _run_uvr_vocals_raw(vocals_audio: np.ndarray, model_id: str, scratch_dir: Path) -> dict[str, np.ndarray]:
+    lead, back = _run_audio_separator_2stem(
+        vocals_audio,
+        model_id,
+        scratch_dir,
+        primary_tokens=("(vocals)",),
+        secondary_tokens=("(instrumental)",),
+    )
     return {"lead_vocals": lead, "backing_vocals": back}
+
+
+def _run_uvr_winds_raw(other_audio: np.ndarray, model_id: str, scratch_dir: Path) -> tuple[np.ndarray, np.ndarray]:
+    winds, rem = _run_audio_separator_2stem(
+        other_audio,
+        model_id,
+        scratch_dir,
+        primary_tokens=("(woodwinds)", "(wind)"),
+        secondary_tokens=("(no woodwinds)", "(no wind)", "(instrumental)"),
+    )
+    return winds, rem
+
+
+def _run_dereverb_raw(stem_audio: np.ndarray, model_id: str, scratch_dir: Path) -> dict[str, np.ndarray]:
+    dry, reverb = _run_audio_separator_2stem(
+        stem_audio,
+        model_id,
+        scratch_dir,
+        primary_tokens=("(dry)", "(no reverb)", "(noreverb)", "(no echo)"),
+        secondary_tokens=("(no dry)", "(reverb)", "(echo)"),
+    )
+    return {"dry": dry, "reverb": reverb}
 
 
 def _run_other_2s_raw(other_audio: np.ndarray, model_id: str) -> dict[str, np.ndarray]:
@@ -210,6 +434,7 @@ def execute_neural_pass(
     take_id: str,
     parent_audio: np.ndarray,
     original_audio: np.ndarray,
+    child_stems: list[str] | None = None,
 ) -> TakeInfo:
     """Execute one neural separation pass and cache its raw unmasked outputs under raw_passes/."""
     raw_dir = project_dir / "raw_passes" / pass_id / take_id
@@ -217,17 +442,33 @@ def execute_neural_pass(
 
     if MODEL_RUNNER_OVERRIDE is not None:
         estimates = MODEL_RUNNER_OVERRIDE(pass_id, model_id, parent_audio)
+        if pass_id == "other_2s" and child_stems and len(child_stems) == 2:
+            c0, c1 = child_stems[0], child_stems[1]
+            if c0 not in estimates and "other_synths" in estimates:
+                estimates = {c0: estimates["other_synths"], c1: estimates.get("other_pads", np.zeros_like(parent_audio))}
     elif pass_id == "root_4s":
-        res = _run_demucs_raw(model_id, original_audio)
-        estimates = {
-            "vocals": res["vocals"],
-            "drums": res["drums"],
-            "bass": res["bass"],
-            "accompaniment": res["other"],
-        }
+        if model_id == "BS-Roformer-SW.ckpt":
+            res = _run_bs_roformer_sw_raw(original_audio)
+            estimates = {
+                "vocals": res["vocals"],
+                "drums": res["drums"],
+                "bass": res["bass"],
+                "accompaniment": (res["guitar"] + res["piano"] + res["other"]).astype(np.float32),
+            }
+        else:
+            res = _run_demucs_raw(model_id, original_audio)
+            estimates = {
+                "vocals": res["vocals"],
+                "drums": res["drums"],
+                "bass": res["bass"],
+                "accompaniment": res["other"],
+            }
     elif pass_id == "accomp_6s":
-        # htdemucs_6s expects the full mix as context, then we Wiener-project its guitar/piano/other onto Accompaniment!
-        res = _run_demucs_raw(model_id, original_audio)
+        if model_id == "BS-Roformer-SW.ckpt":
+            res = _run_bs_roformer_sw_raw(original_audio)
+        else:
+            # htdemucs_6s expects the full mix as context, then we Wiener-project its guitar/piano/other onto Accompaniment!
+            res = _run_demucs_raw(model_id, original_audio)
         estimates = {
             "guitar": res["guitar"],
             "piano": res["piano"],
@@ -236,7 +477,19 @@ def execute_neural_pass(
     elif pass_id == "vocals_kara":
         estimates = _run_uvr_vocals_raw(parent_audio, model_id, raw_dir)
     elif pass_id == "other_2s":
-        estimates = _run_other_2s_raw(parent_audio, model_id)
+        if child_stems and len(child_stems) == 2:
+            c0, c1 = child_stems[0], child_stems[1]
+        elif model_id == "17_HP-Wind_Inst-UVR.pth":
+            c0, c1 = "other_winds", "other_pads"
+        else:
+            c0, c1 = "other_synths", "other_pads"
+
+        if model_id == "17_HP-Wind_Inst-UVR.pth":
+            winds, rem = _run_uvr_winds_raw(parent_audio, model_id, raw_dir)
+            estimates = {c0: winds, c1: rem}
+        else:
+            raw_other = _run_other_2s_raw(parent_audio, model_id)
+            estimates = {c0: raw_other["other_synths"], c1: raw_other["other_pads"]}
     else:
         raise ValueError(f"Unknown pass_id: {pass_id}")
 
@@ -275,6 +528,41 @@ def _is_default_unmodified_root(wiener: WienerParams) -> bool:
     )
 
 
+def _apply_dereverb_patches(
+    project_dir: Path,
+    stems: dict[str, np.ndarray],
+    patches: list[DereverbPatch],
+    n_samples: int,
+) -> dict[str, np.ndarray]:
+    """Project cached dry/reverb splits onto live stems non-destructively."""
+    out = {k: v.copy() for k, v in stems.items()}
+    if not patches:
+        return out
+    for dp in patches:
+        if dp.source_stem not in out:
+            continue
+        cache_dir = project_dir / "raw_passes" / "dereverb" / dp.cache_key
+        dry_fp = cache_dir / "dry.flac"
+        rev_fp = cache_dir / "reverb.flac"
+        if not dry_fp.exists() or not rev_fp.exists():
+            continue
+        dry = load_stereo_44k(dry_fp, n_samples)
+        rev = load_stereo_44k(rev_fp, n_samples)
+        proj = wiener_remask(
+            out[dp.source_stem],
+            {"dry": dry, "reverb": rev},
+            WienerParams(sharpness=1.2, debleed_gate=0.0, conserve_mix=True),
+            sink_stem="reverb",
+        )
+        strength = float(np.clip(dp.strength, 0.0, 1.0))
+        extracted = strength * proj["reverb"]
+        out[dp.source_stem] = out[dp.source_stem] - extracted
+        dest = dp.destination_stem
+        if dest and dest != dp.source_stem and dest in out:
+            out[dest] = out[dest] + extracted
+    return out
+
+
 def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectState:
     """Recompute all active stems from cached `raw_passes/` + Wiener params + RegionPatches.
 
@@ -301,6 +589,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
         stem_pass_map = {"full_mix": "raw_import"}
 
     applied_extract_ids: set[str] = set()
+    applied_dereverb_ids: set[str] = set()
 
     def _run_stage_extracts(target_parent: str) -> None:
         stage_exs = [
@@ -313,6 +602,17 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
             tree_audio.update(updated)
             for ex in stage_exs:
                 applied_extract_ids.add(ex.id)
+
+        stage_drs = [
+            dp for dp in (state.dereverbs or [])
+            if dp.id not in applied_dereverb_ids and dp.source_stem == target_parent and target_parent in tree_audio
+        ]
+        if stage_drs:
+            updated = _apply_dereverb_patches(project_dir, tree_audio, stage_drs, n_samples)
+            tree_audio.clear()
+            tree_audio.update(updated)
+            for dp in stage_drs:
+                applied_dereverb_ids.add(dp.id)
 
     # 2. Optional Accompaniment -> Guitar / Piano / Other sub-split
     accomp_pass = state.passes.get("accomp_6s")
@@ -356,11 +656,13 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
         for k in sub_other:
             stem_pass_map[k] = "other_2s"
 
-    # 4. Apply non-destructive Region Reassignment, Guided Stem Rescue, and remaining leaf Bleed Extractions
+    # 4. Apply non-destructive Region Reassignment, Guided Stem Rescue, remaining leaf Bleed Extractions & De-Reverb
     patched_audio = apply_region_patches(tree_audio, state.patches)
     patched_audio = apply_rescue_patches(patched_audio, state.rescues)
     leaf_extracts = [ex for ex in state.bleed_extracts if ex.id not in applied_extract_ids]
     patched_audio = apply_bleed_extract_patches(patched_audio, leaf_extracts)
+    leaf_dereverbs = [dp for dp in (state.dereverbs or []) if dp.id not in applied_dereverb_ids]
+    patched_audio = _apply_dereverb_patches(project_dir, patched_audio, leaf_dereverbs, n_samples)
 
     suppressed: list[SuppressedStem] = []
 
@@ -432,6 +734,10 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
             force_keep.add(ds)
     for to_id in state.merges.values():
         force_keep.add(to_id)
+    for dp in (state.dereverbs or []):
+        force_keep.add(dp.source_stem)
+        if dp.destination_stem:
+            force_keep.add(dp.destination_stem)
 
     silent_ids = [
         sid
@@ -666,13 +972,73 @@ def run_alternate_take(
     parent = _resolve_parent_audio(project_dir, state, pstate.parent_stem, orig)
 
     progress(20, f"Running {_model_label(pass_id, model_id)}", f"Creating {take_id} for {pass_id}...")
-    tinfo = execute_neural_pass(project_dir, pass_id, model_id, take_id, parent, orig)
+    tinfo = execute_neural_pass(
+        project_dir, pass_id, model_id, take_id, parent, orig, child_stems=pstate.child_stems
+    )
 
     state.push_undo(f"Create {take_id} ({tinfo.model_label})")
     pstate.takes.append(tinfo)
     pstate.active_take = take_id
 
     progress(85, "Updating stems & visuals", "Rendering new take...")
+    return rebuild_rendered_stems(project_dir, state)
+
+
+def run_dereverb_stem(
+    project_dir: Path,
+    stem_id: str,
+    model_id: str,
+    destination_stem: str | None,
+    strength: float,
+    progress: ProgressFn,
+) -> ProjectState:
+    """Run non-destructive neural De-Reverb / De-Echo on any active stem and cache raw dry/reverb."""
+    import uuid
+
+    state = ProjectState.load(project_dir)
+    active_ids = {t.id for t in state.active_stems}
+    if stem_id not in active_ids:
+        raise ValueError(f"Active stem '{stem_id}' not found")
+
+    wp = project_dir / "rendered_stems" / f"{stem_id}.wav"
+    if not wp.exists():
+        raise ValueError(f"Rendered audio missing for '{stem_id}'")
+
+    src_audio = load_stereo_44k(wp)
+    safe_model = re.sub(r"[^A-Za-z0-9._-]+", "_", model_id)
+    cache_key = f"{stem_id}__{safe_model}"
+    cache_dir = project_dir / "raw_passes" / "dereverb" / cache_key
+    dry_fp = cache_dir / "dry.flac"
+    rev_fp = cache_dir / "reverb.flac"
+
+    if not dry_fp.exists() or not rev_fp.exists():
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        progress(25, f"Running {_model_label('dereverb', model_id)}", f"Separating dry signal & reverb/echo on {stem_id}...")
+        if MODEL_RUNNER_OVERRIDE is not None:
+            res = MODEL_RUNNER_OVERRIDE("dereverb", model_id, src_audio)
+        else:
+            res = _run_dereverb_raw(src_audio, model_id, cache_dir)
+        write_flac(dry_fp, res["dry"])
+        write_flac(rev_fp, res["reverb"])
+    else:
+        progress(55, "Using cached de-reverb pass", f"Reapplying {_model_label('dereverb', model_id)}...")
+
+    dest = destination_stem if (destination_stem in active_ids and destination_stem != stem_id) else None
+    src_lbl = STEM_META.get(stem_id, {}).get("label", stem_id)
+    dest_lbl = STEM_META.get(dest, {}).get("label", dest) if dest else "Removed"
+    state.push_undo(f"De-Reverb / De-Echo {src_lbl}")
+    state.dereverbs.append(
+        DereverbPatch(
+            id=uuid.uuid4().hex[:10],
+            source_stem=stem_id,
+            model_id=model_id,
+            cache_key=cache_key,
+            destination_stem=dest,
+            strength=round(float(np.clip(strength, 0.0, 1.0)), 2),
+            label=f"De-Reverb {src_lbl} -> {dest_lbl} ({_model_label('dereverb', model_id).split('(')[0].strip()})",
+        )
+    )
+    progress(85, "Rendering cleaned stems", "Updating waveforms & spectrograms...")
     return rebuild_rendered_stems(project_dir, state)
 
 
@@ -685,6 +1051,8 @@ def run_on_demand_subsplit(
     split_preset_id: str | None = None,
     expand_passes: list[str] | None = None,
     high_precision: bool = False,
+    model_id: str | None = None,
+    pass_models: dict[str, str] | None = None,
 ) -> ProjectState:
     """Expand `full_mix`, `accompaniment`, `vocals`, or `other` on demand,
     optionally cleaning checked mixed-in bleed on the parent stem FIRST in one atomic Undo step.
@@ -701,18 +1069,30 @@ def run_on_demand_subsplit(
                 "root_4s": "htdemucs_ft" if high_precision else "htdemucs",
             }
             if "accomp_6s" in exp_set or "other_2s" in exp_set:
-                passes_cfg["accomp_6s"] = "htdemucs_6s"
+                passes_cfg["accomp_6s"] = "BS-Roformer-SW.ckpt" if high_precision else "htdemucs_6s"
             if "vocals_kara" in exp_set:
-                passes_cfg["vocals_kara"] = "UVR_MDXNET_KARA_2.onnx"
+                passes_cfg["vocals_kara"] = (
+                    "mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt"
+                    if high_precision
+                    else "UVR_MDXNET_KARA_2.onnx"
+                )
             if "other_2s" in exp_set:
                 passes_cfg["other_2s"] = "hpss_lead_pad"
+            for pid, mid in (pass_models or {}).items():
+                if pid in passes_cfg and mid:
+                    passes_cfg[pid] = mid
+            other_children = (
+                ["other_winds", "other_pads"]
+                if passes_cfg.get("other_2s") == "17_HP-Wind_Inst-UVR.pth"
+                else ["other_synths", "other_pads"]
+            )
             # Determine resulting leaf stem IDs for accurate undo label & keep_stems filtering
             leaf_ids: list[str] = []
             leaf_ids.extend(["lead_vocals", "backing_vocals"] if "vocals_kara" in passes_cfg else ["vocals"])
             leaf_ids.extend(["drums", "bass"])
             if "accomp_6s" in passes_cfg:
                 leaf_ids.extend(["guitar", "piano"])
-                leaf_ids.extend(["other_synths", "other_pads"] if "other_2s" in passes_cfg else ["other"])
+                leaf_ids.extend(other_children if "other_2s" in passes_cfg else ["other"])
             else:
                 leaf_ids.append("accompaniment")
             n_selected = len([s for s in leaf_ids if keep_stems is None or s in keep_stems])
@@ -765,16 +1145,28 @@ def run_on_demand_subsplit(
 
         if "other_2s" in passes_cfg and parent_acc is not None:
             other_model = passes_cfg["other_2s"]
-            progress(58, "Splitting Other into Synths & Strings", "Separating Synth Lead/Plucks from Strings/Pads...")
+            other_children = (
+                ["other_winds", "other_pads"]
+                if other_model == "17_HP-Wind_Inst-UVR.pth"
+                else ["other_synths", "other_pads"]
+            )
+            other_detail = (
+                "Separating Winds/Brass/Flute from Synths/Pads/FX..."
+                if other_model == "17_HP-Wind_Inst-UVR.pth"
+                else "Separating Synth Lead/Plucks from Strings/Pads..."
+            )
+            progress(58, "Splitting Other sub-stems", other_detail)
             accomp_pass = state.passes["accomp_6s"]
             accomp_raw = _load_raw_take(project_dir, accomp_pass, n_samples)
             sub_acc = wiener_remask(parent_acc, accomp_raw, accomp_pass.wiener, sink_stem=PASS_RESIDUAL_SINK["accomp_6s"])
             parent_other = sub_acc["other"]
-            t_other = execute_neural_pass(project_dir, "other_2s", other_model, "takeA", parent_other, orig)
+            t_other = execute_neural_pass(
+                project_dir, "other_2s", other_model, "takeA", parent_other, orig, child_stems=other_children
+            )
             state.passes["other_2s"] = PassState(
                 pass_id="other_2s",
                 parent_stem="other",
-                child_stems=["other_synths", "other_pads"],
+                child_stems=other_children,
                 active_take="takeA",
                 takes=[t_other],
                 wiener=WienerParams(sharpness=1.35, debleed_gate=0.0, conserve_mix=True),
@@ -813,18 +1205,18 @@ def run_on_demand_subsplit(
 
     if stem_id == "accompaniment":
         pass_id: PassId = "accomp_6s"
-        model_id = "htdemucs_6s"
+        selected_model = model_id or "htdemucs_6s"
         children = ["guitar", "piano", "other"]
         sharp = 1.25
     elif stem_id == "vocals":
         pass_id = "vocals_kara"
-        model_id = "UVR_MDXNET_KARA_2.onnx"
+        selected_model = model_id or "UVR_MDXNET_KARA_2.onnx"
         children = ["lead_vocals", "backing_vocals"]
         sharp = 1.2
     elif stem_id == "other":
         pass_id = "other_2s"
-        model_id = "hpss_lead_pad"
-        children = ["other_synths", "other_pads"]
+        selected_model = model_id or "hpss_lead_pad"
+        children = ["other_winds", "other_pads"] if selected_model == "17_HP-Wind_Inst-UVR.pth" else ["other_synths", "other_pads"]
         sharp = 1.35
     else:
         raise ValueError(f"Stem '{stem_id}' does not support sub-splitting")
@@ -836,8 +1228,15 @@ def run_on_demand_subsplit(
         progress(12, f"Cleaning bleed on {stem_id}", "Removing selected bleed before sub-splitting...")
         state.bleed_extracts.extend(pre_bleed_extracts)
 
-    if pass_id in state.passes and state.passes[pass_id].takes and not pre_bleed_extracts:
-        state.passes[pass_id].enabled = True
+    existing_pass = state.passes.get(pass_id)
+    matching_take = (
+        next((t for t in existing_pass.takes if t.model_id == selected_model), None)
+        if existing_pass
+        else None
+    )
+    if existing_pass and matching_take and not pre_bleed_extracts and existing_pass.child_stems == children:
+        existing_pass.active_take = matching_take.take_id
+        existing_pass.enabled = True
     else:
         progress(22, f"Preparing {stem_id}", "Loading parent stem audio...")
         parent = _resolve_parent_audio(project_dir, state, stem_id, orig)
@@ -846,8 +1245,14 @@ def run_on_demand_subsplit(
         if parent_extracts:
             cleaned_map = apply_bleed_extract_patches({stem_id: parent}, parent_extracts)
             parent = cleaned_map[stem_id]
-        progress(44, f"Sub-splitting {stem_id}", f"Running {_model_label(pass_id, model_id)}...")
-        tinfo = execute_neural_pass(project_dir, pass_id, model_id, "takeA", parent, orig)
+        parent_dereverbs = [dp for dp in (state.dereverbs or []) if dp.source_stem == stem_id]
+        if parent_dereverbs:
+            cleaned_dr = _apply_dereverb_patches(project_dir, {stem_id: parent}, parent_dereverbs, n_samples)
+            parent = cleaned_dr[stem_id]
+        progress(44, f"Sub-splitting {stem_id}", f"Running {_model_label(pass_id, selected_model)}...")
+        tinfo = execute_neural_pass(
+            project_dir, pass_id, selected_model, "takeA", parent, orig, child_stems=children
+        )
         progress(74, f"Caching {stem_id} sub-stems", "Applying Wiener mask & saving takes...")
         state.passes[pass_id] = PassState(
             pass_id=pass_id,

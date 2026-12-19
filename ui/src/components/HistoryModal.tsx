@@ -206,7 +206,9 @@ function buildPipelineGraph(
 
     // Other (+ optional other_2s)
     const otherStartY = cursorY;
-    const otherChildren = hasOther ? ["other_synths", "other_pads"] : [];
+    const otherChildren = hasOther
+      ? (proj.passes["other_2s"]?.child_stems || ["other_synths", "other_pads"])
+      : [];
     const otherSpan = Math.max(1, otherChildren.length);
     const otherY = otherStartY + ((otherSpan - 1) * rowGap) / 2;
     const oInfo = stemNodeSub("other");
@@ -325,6 +327,37 @@ function buildPipelineGraph(
       dashed: true,
       curved: true,
       label: `− ${ex.bleed_type.replace("_", " ")}`,
+    });
+  }
+
+  for (const dp of proj.dereverbs || []) {
+    if (!nodeById.has(dp.source_stem)) continue;
+    let toId = dp.destination_stem;
+    if (!toId || !nodeById.has(toId)) {
+      if (!hasRemovedSink) {
+        addNode({
+          id: "__removed__",
+          label: "Removed Bleed",
+          sub: "Gated to residual",
+          color: "#f59e0b",
+          x: maxColX + 190,
+          y: 24,
+          w: 138,
+          h: 40,
+          kind: "sink",
+        });
+        hasRemovedSink = true;
+      }
+      toId = "__removed__";
+    }
+    edges.push({
+      id: `dereverb_${dp.id}`,
+      from: dp.source_stem,
+      to: toId,
+      color: "#c084fc",
+      dashed: true,
+      curved: true,
+      label: "De-Reverb",
     });
   }
 
@@ -596,6 +629,12 @@ export function HistoryModal() {
                 <div key={ex.id} className="history-rule-row">
                   <span className="rule-tag tag-bleed">Bleed</span>
                   <span>{ex.label || `${ex.bleed_type} from ${ex.source_stem}`}</span>
+                </div>
+              ))}
+              {(proj.dereverbs || []).map((dp) => (
+                <div key={dp.id} className="history-rule-row">
+                  <span className="rule-tag tag-merge">De-Reverb</span>
+                  <span>{dp.label || `De-Reverb ${dp.source_stem}`}</span>
                 </div>
               ))}
               {(proj.rescues || []).map((r) => (

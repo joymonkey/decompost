@@ -6,13 +6,14 @@ import uuid
 from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel
 
-from ..config import PASS_MODELS, STEM_META
+from ..config import DEREVERB_MODELS, PASS_MODELS, STEM_META
 from ..engine.inspect_stem import analyze_stem_contents
 from ..engine.rescue import scan_rescue_candidates
 from ..engine.separator import (
     load_stereo_44k,
     rebuild_rendered_stems,
     run_alternate_take,
+    run_dereverb_stem,
     run_on_demand_subsplit,
 )
 from ..models.jobs import JOBS
@@ -101,6 +102,25 @@ def rerun_pass_with_model(project_id: str, req: RerunPassRequest):
 
 class SubsplitRequest(BaseModel):
     keep_stems: list[str] | None = None
+    model_id: str | None = None
+
+
+_STEM_TO_SUBPASS: dict[str, str] = {
+    "accompaniment": "accomp_6s",
+    "vocals": "vocals_kara",
+    "other": "other_2s",
+}
+
+
+def _validate_subsplit_model(stem_id: str, model_id: str | None) -> None:
+    if model_id is None:
+        return
+    pid = _STEM_TO_SUBPASS.get(stem_id)
+    if not pid:
+        return
+    valid_models = {m["id"] for m in PASS_MODELS.get(pid, [])}
+    if model_id not in valid_models:
+        raise HTTPException(400, f"Model '{model_id}' is not valid for sub-split pass '{pid}'")
 
 
 @router.get("/inspect-stem/{stem_id}")
@@ -126,9 +146,11 @@ def subsplit_stem(project_id: str, stem_id: str, req: SubsplitRequest | None = B
         raise HTTPException(400, f"Stem '{stem_id}' cannot be sub-split")
 
     keep = req.keep_stems if req else None
+    model_id = req.model_id if req else None
+    _validate_subsplit_model(stem_id, model_id)
 
     def task_fn(progress):
-        run_on_demand_subsplit(pdir, stem_id, progress, keep_stems=keep)
+        run_on_demand_subsplit(pdir, stem_id, progress, keep_stems=keep, model_id=model_id)
 
     job = JOBS.launch(project_id=project_id, kind="subsplit", fn=task_fn)
     return {"job": job.model_dump()}
@@ -182,6 +204,8 @@ class ApplyInspectRequest(BaseModel):
     split_preset_id: str | None = None
     expand_passes: list[str] | None = None
     high_precision: bool = False
+    model_id: str | None = None
+    pass_models: dict[str, str] | None = None
 
 
 @router.post("/apply-inspect/{stem_id}")
@@ -194,6 +218,13 @@ def apply_inspect_actions(project_id: str, stem_id: str, req: ApplyInspectReques
         raise HTTPException(400, f"Stem '{stem_id}' is not active")
     if req.do_subsplit and stem_id not in ("full_mix", "accompaniment", "vocals", "other"):
         raise HTTPException(400, f"Stem '{stem_id}' cannot be sub-split")
+    if req.do_subsplit:
+        _validate_subsplit_model(stem_id, req.model_id)
+        if req.pass_models:
+            for pid, mid in req.pass_models.items():
+                valid_models = {m["id"] for m in PASS_MODELS.get(pid, [])}
+                if not valid_models or mid not in valid_models:
+                    raise HTTPException(400, f"Model '{mid}' is not valid for pass '{pid}'")
     if not req.do_subsplit and not req.bleed_extracts:
         raise HTTPException(400, "Select at least one bleed cleanup or sub-split action")
 
@@ -226,6 +257,8 @@ def apply_inspect_actions(project_id: str, stem_id: str, req: ApplyInspectReques
                 split_preset_id=req.split_preset_id,
                 expand_passes=req.expand_passes,
                 high_precision=req.high_precision,
+                model_id=req.model_id,
+                pass_models=req.pass_models,
             )
 
         job = JOBS.launch(project_id=project_id, kind="subsplit", fn=task_fn)
@@ -246,6 +279,51 @@ def remove_bleed_extract(project_id: str, extract_id: str):
         raise HTTPException(404, f"Bleed extract '{extract_id}' not found")
     st.push_undo("Remove bleed extraction")
     st.bleed_extracts = [b for b in st.bleed_extracts if b.id != extract_id]
+    st = rebuild_rendered_stems(pdir, st)
+    return build_project_payload(pdir, st)
+
+
+class DereverbRequest(BaseModel):
+    source_stem: str
+    model_id: str = DEREVERB_MODELS[0]["id"]
+    destination_stem: str | None = None
+    strength: float = 0.85
+
+
+@router.post("/dereverb")
+def apply_dereverb(project_id: str, req: DereverbRequest):
+    """Run non-destructive neural De-Reverb / De-Echo on an active stem."""
+    pdir = get_project_dir(project_id)
+    st = ProjectState.load(pdir)
+    active_ids = {t.id for t in st.active_stems}
+    if req.source_stem not in active_ids:
+        raise HTTPException(400, f"Source stem '{req.source_stem}' is not active")
+    valid_models = {m["id"] for m in DEREVERB_MODELS}
+    if req.model_id not in valid_models:
+        raise HTTPException(400, f"Model '{req.model_id}' is not a valid de-reverb model")
+
+    def task_fn(progress):
+        run_dereverb_stem(
+            pdir,
+            req.source_stem,
+            req.model_id,
+            req.destination_stem,
+            req.strength,
+            progress,
+        )
+
+    job = JOBS.launch(project_id=project_id, kind="dereverb", fn=task_fn)
+    return {"job": job.model_dump()}
+
+
+@router.delete("/dereverbs/{dereverb_id}")
+def remove_dereverb(project_id: str, dereverb_id: str):
+    pdir = get_project_dir(project_id)
+    st = ProjectState.load(pdir)
+    if not any(d.id == dereverb_id for d in st.dereverbs):
+        raise HTTPException(404, f"De-reverb patch '{dereverb_id}' not found")
+    st.push_undo("Remove de-reverb / de-echo")
+    st.dereverbs = [d for d in st.dereverbs if d.id != dereverb_id]
     st = rebuild_rendered_stems(pdir, st)
     return build_project_payload(pdir, st)
 
@@ -324,6 +402,10 @@ def merge_stem_into(project_id: str, req: MergeStemRequest):
         referenced_stems.add(ex.source_stem)
         if ex.destination_stem:
             referenced_stems.add(ex.destination_stem)
+    for dp in (st.dereverbs or []):
+        referenced_stems.add(dp.source_stem)
+        if dp.destination_stem:
+            referenced_stems.add(dp.destination_stem)
 
     for pass_id in ("other_2s", "vocals_kara", "accomp_6s"):
         pstate = st.passes.get(pass_id)

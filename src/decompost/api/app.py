@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 from fastapi.staticfiles import StaticFiles
 
 from .. import __version__
-from ..config import PASS_MODELS, SEPARATION_PRESETS, STEM_META
+from ..config import DEREVERB_MODELS, PASS_MODELS, SEPARATION_PRESETS, STEM_META
 from .export import router as export_router
 from .projects import router as projects_router
 from .refine import router as refine_router
@@ -27,6 +27,7 @@ def create_app() -> FastAPI:
             "version": __version__,
             "presets": SEPARATION_PRESETS,
             "pass_models": PASS_MODELS,
+            "dereverb_models": DEREVERB_MODELS,
             "stem_meta": STEM_META,
             "modules": [
                 {

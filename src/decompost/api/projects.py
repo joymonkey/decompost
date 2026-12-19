@@ -19,7 +19,15 @@ from ..engine.rhythm import compute_bar_grid
 from ..engine.separator import rebuild_rendered_stems, run_initial_import
 from ..engine.visuals import load_visuals_cache
 from ..models.jobs import JOBS
-from ..models.project import BleedExtractPatch, FinalizedManifest, PassState, ProjectState, RegionPatch, RescuePatch
+from ..models.project import (
+    BleedExtractPatch,
+    DereverbPatch,
+    FinalizedManifest,
+    PassState,
+    ProjectState,
+    RegionPatch,
+    RescuePatch,
+)
 
 router = APIRouter(prefix="/api", tags=["projects"])
 
@@ -233,6 +241,7 @@ def undo_edit(project_id: str):
             patches=[RegionPatch.model_validate(p.model_dump()) for p in st.patches],
             rescues=[RescuePatch.model_validate(r.model_dump()) for r in st.rescues],
             bleed_extracts=[BleedExtractPatch.model_validate(b.model_dump()) for b in st.bleed_extracts],
+            dereverbs=[DereverbPatch.model_validate(d.model_dump()) for d in st.dereverbs],
             merges=dict(st.merges),
             hidden_stems=list(st.hidden_stems),
         )
@@ -241,6 +250,7 @@ def undo_edit(project_id: str):
     st.patches = [RegionPatch.model_validate(p) for p in snap.patches]
     st.rescues = [RescuePatch.model_validate(r) for r in snap.rescues]
     st.bleed_extracts = [BleedExtractPatch.model_validate(b) for b in snap.bleed_extracts]
+    st.dereverbs = [DereverbPatch.model_validate(d) for d in snap.dereverbs]
     st.merges = dict(snap.merges)
     st.hidden_stems = list(snap.hidden_stems)
     st.finalized_at = None
@@ -263,6 +273,7 @@ def redo_edit(project_id: str):
             patches=[RegionPatch.model_validate(p.model_dump()) for p in st.patches],
             rescues=[RescuePatch.model_validate(r.model_dump()) for r in st.rescues],
             bleed_extracts=[BleedExtractPatch.model_validate(b.model_dump()) for b in st.bleed_extracts],
+            dereverbs=[DereverbPatch.model_validate(d.model_dump()) for d in st.dereverbs],
             merges=dict(st.merges),
             hidden_stems=list(st.hidden_stems),
         )
@@ -271,6 +282,7 @@ def redo_edit(project_id: str):
     st.patches = [RegionPatch.model_validate(p) for p in snap.patches]
     st.rescues = [RescuePatch.model_validate(r) for r in snap.rescues]
     st.bleed_extracts = [BleedExtractPatch.model_validate(b) for b in snap.bleed_extracts]
+    st.dereverbs = [DereverbPatch.model_validate(d) for d in snap.dereverbs]
     st.merges = dict(snap.merges)
     st.hidden_stems = list(snap.hidden_stems)
     st.finalized_at = None
