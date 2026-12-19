@@ -227,7 +227,7 @@ def export_sheet(project_id: str, sheet_id: str, fmt: str):
         data, media_type, suffix = export_sheet_bytes(pdir, manifest, ws, meta, fmt)
     except ValueError as exc:
         raise HTTPException(400, str(exc))
-    fname = _ascii_filename(meta.title, suffix)
+    fname = _ascii_filename(f"{manifest.title} - {meta.stem_label}", suffix)
     return Response(
         content=data,
         media_type=media_type,

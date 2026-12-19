@@ -127,6 +127,9 @@ export function LibraryModal() {
                       <div className="proj-meta">
                         {formatTime(p.duration_sec)} · {p.bpm.toFixed(1)} BPM · {p.stem_count} stems
                       </div>
+                      {p.original_filename && p.original_filename !== p.title && (
+                        <div className="proj-orig-file">Source: {p.original_filename}</div>
+                      )}
                       <div className="proj-stem-pills">
                         {p.stems.map((s) => (
                           <span key={s.id} className="mini-stem-pill" style={{ borderColor: s.color }}>

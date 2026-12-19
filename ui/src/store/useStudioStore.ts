@@ -62,6 +62,7 @@ interface StudioStore {
   refreshLibrary: () => Promise<void>;
   openProject: (projectId: string) => Promise<void>;
   importTrack: (file: File, presetId: string, title: string) => Promise<void>;
+  renameProject: (title: string) => Promise<void>;
   deleteProject: (projectId: string) => Promise<void>;
 
   togglePlay: () => void;
@@ -319,6 +320,24 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     await get().openProject(project_id);
     if (presetId === "as_is") {
       await get().openInspectModal("full_mix");
+    }
+  },
+
+  renameProject: async (title: string) => {
+    const cur = get().current;
+    const trimmed = title.trim();
+    if (!cur || !trimmed || trimmed === cur.project.title) return;
+    const res = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: trimmed }),
+    });
+    if (!res.ok) return;
+    const payload: ProjectPayload = await res.json();
+    set({ current: payload });
+    await get().refreshLibrary();
+    if (get().scoreWorkspace || get().activeModule === "score") {
+      await get().loadScoreWorkspace();
     }
   },
 

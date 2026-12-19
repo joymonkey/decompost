@@ -19,7 +19,7 @@ from ..engine.rhythm import compute_bar_grid
 from ..engine.separator import rebuild_rendered_stems, run_initial_import
 from ..engine.visuals import load_visuals_cache
 from ..models.jobs import JOBS
-from ..models.project import BleedExtractPatch, PassState, ProjectState, RegionPatch, RescuePatch
+from ..models.project import BleedExtractPatch, FinalizedManifest, PassState, ProjectState, RegionPatch, RescuePatch
 
 router = APIRouter(prefix="/api", tags=["projects"])
 
@@ -179,8 +179,18 @@ class RenameRequest(BaseModel):
 def rename_project(project_id: str, req: RenameRequest):
     pdir = get_project_dir(project_id)
     st = ProjectState.load(pdir)
-    st.title = req.title.strip() or st.title
-    st.save(pdir)
+    new_title = req.title.strip()
+    if new_title:
+        st.title = new_title
+        st.save(pdir)
+        man_path = pdir / "finalized" / "manifest.json"
+        if man_path.exists():
+            try:
+                manifest = FinalizedManifest.model_validate_json(man_path.read_text(encoding="utf-8"))
+                manifest.title = st.title
+                man_path.write_text(manifest.model_dump_json(indent=2), encoding="utf-8")
+            except Exception:
+                pass
     return build_project_payload(pdir, st)
 
 

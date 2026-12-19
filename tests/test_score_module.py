@@ -130,6 +130,7 @@ def test_score_module_full_workflow(tmp_path: Path, monkeypatch):
 
     r_ch_txt = client.get(f"/api/projects/{pid}/score/sheets/{ch_id}/export/chords.txt")
     assert r_ch_txt.status_code == 200
+    assert r_ch_txt.text.startswith("Café — Étude 🎸")
     assert "Am / G" in r_ch_txt.text
     assert r_ch_txt.headers["content-disposition"].encode("ascii")
 
@@ -178,6 +179,7 @@ def test_score_module_full_workflow(tmp_path: Path, monkeypatch):
     # 7. Verify TAB exports (.txt, .pdf, notation_tab.pdf, score.musicxml)
     r_tab_txt = client.get(f"/api/projects/{pid}/score/sheets/{tab_id}/export/tab.txt")
     assert r_tab_txt.status_code == 200
+    assert r_tab_txt.text.startswith("Café — Étude 🎸")
     assert "Drop D" in r_tab_txt.text
 
     r_tab_pdf = client.get(f"/api/projects/{pid}/score/sheets/{tab_id}/export/tab.pdf")
@@ -193,8 +195,37 @@ def test_score_module_full_workflow(tmp_path: Path, monkeypatch):
     root = ET.fromstring(r_xml.text)
     assert root.tag == "score-partwise"
     assert root.attrib.get("version") == "4.0"
+    work_title = root.find("./work/work-title")
+    assert work_title is not None and work_title.text == "Café — Étude 🎸"
     software = root.find("./identification/encoding/software")
     assert software is not None and software.text == "DECOMPOST Studio"
+
+    # 7b. Rename project across modules while preserving original_filename and finalized status
+    r_ren = client.patch(f"/api/projects/{pid}", json={"title": "My Custom Song Name"})
+    assert r_ren.status_code == 200, r_ren.text
+    ren_proj = r_ren.json()["project"]
+    assert ren_proj["title"] == "My Custom Song Name"
+    assert ren_proj["original_filename"] == "demo.wav"
+
+    ws_after_ren = client.get(f"/api/projects/{pid}/score").json()
+    assert ws_after_ren["manifest"]["title"] == "My Custom Song Name"
+    assert ws_after_ren["has_unfinalized_edits"] is False
+
+    # Cached sheet payload reflects new song title immediately
+    cached_tab = client.get(f"/api/projects/{pid}/score/sheets/{tab_id}").json()
+    assert cached_tab["tab"]["title"] == "My Custom Song Name"
+
+    r_tab_txt2 = client.get(f"/api/projects/{pid}/score/sheets/{tab_id}/export/tab.txt")
+    assert r_tab_txt2.status_code == 200
+    assert r_tab_txt2.text.startswith("My Custom Song Name")
+    assert 'filename="My Custom Song Name' in r_tab_txt2.headers["content-disposition"]
+
+    r_xml2 = client.get(f"/api/projects/{pid}/score/sheets/{tab_id}/export/score.musicxml")
+    assert r_xml2.status_code == 200
+    root2 = ET.fromstring(r_xml2.text)
+    wt2 = root2.find("./work/work-title")
+    assert wt2 is not None and wt2.text == "My Custom Song Name"
+    assert 'filename="My Custom Song Name' in r_xml2.headers["content-disposition"]
 
     # 8. Update workspace key & delete a sheet
     r_key = client.patch(

@@ -1,4 +1,5 @@
-import { CheckCircle2, Download, FolderOpen, History, Layers, Redo2, Undo2 } from "lucide-react";
+import { CheckCircle2, Download, FolderOpen, History, Layers, Pencil, Redo2, Undo2 } from "lucide-react";
+import { useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
 
 export function TopShell() {
@@ -14,9 +15,21 @@ export function TopShell() {
   const undo = useStudioStore((s) => s.undo);
   const redo = useStudioStore((s) => s.redo);
   const finalizeStems = useStudioStore((s) => s.finalizeStems);
+  const renameProject = useStudioStore((s) => s.renameProject);
+
+  const [editingTitle, setEditingTitle] = useState(false);
+  const [titleDraft, setTitleDraft] = useState("");
 
   const proj = current?.project;
   const appliedHistoryCount = (proj?.history_entries || []).filter((h) => h.status === "applied").length;
+
+  const commitTitle = async () => {
+    setEditingTitle(false);
+    const trimmed = titleDraft.trim();
+    if (proj && trimmed && trimmed !== proj.title) {
+      await renameProject(trimmed);
+    }
+  };
 
   return (
     <header className="topshell">
@@ -46,10 +59,47 @@ export function TopShell() {
       </nav>
 
       <div className="top-actions">
-        <button className="btn btn-ghost" onClick={() => setLibraryOpen(true)}>
-          <FolderOpen size={15} />
-          <span>{proj ? proj.title : "Projects / Import"}</span>
-        </button>
+        <div className="top-project-group">
+          {proj && editingTitle ? (
+            <input
+              className="top-title-input"
+              autoFocus
+              value={titleDraft}
+              onChange={(e) => setTitleDraft(e.target.value)}
+              onBlur={() => void commitTitle()}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  void commitTitle();
+                } else if (e.key === "Escape") {
+                  setEditingTitle(false);
+                }
+              }}
+              aria-label="Edit song title"
+            />
+          ) : (
+            <button
+              className="btn btn-ghost"
+              onClick={() => setLibraryOpen(true)}
+              title={proj ? `Original file: ${proj.original_filename}` : "Open Project Library / Import Track"}
+            >
+              <FolderOpen size={15} />
+              <span>{proj ? proj.title : "Projects / Import"}</span>
+            </button>
+          )}
+          {proj && !editingTitle && (
+            <button
+              className="btn btn-icon top-rename-btn"
+              title={`Rename song (original file: ${proj.original_filename})`}
+              onClick={() => {
+                setTitleDraft(proj.title);
+                setEditingTitle(true);
+              }}
+            >
+              <Pencil size={13} />
+            </button>
+          )}
+        </div>
 
         {proj && (
           <>

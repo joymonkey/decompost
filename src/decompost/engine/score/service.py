@@ -203,7 +203,7 @@ def compute_sheet_data(
             section_labels=cfg.section_labels,
             bass_path=bass_path,
             cached_notes=cached_poly,
-            title=sheet_meta.title,
+            title=manifest.title,
         )
         return chords, None
 
@@ -234,7 +234,7 @@ def compute_sheet_data(
             section_labels=cfg.section_labels,
             bass_path=bass_path,
             cached_notes=notes,
-            title=sheet_meta.title,
+            title=manifest.title,
         )
 
     if progress_cb:
@@ -252,7 +252,7 @@ def compute_sheet_data(
         key_root=ws.key_root,
         key_mode=ws.key_mode,
         chord_sheet=chord_sheet,
-        title=sheet_meta.title,
+        title=manifest.title,
     )
     return chord_sheet, tab
 
@@ -284,6 +284,11 @@ def load_sheet_payload(
     if sp.exists():
         data = json.loads(sp.read_text(encoding="utf-8"))
         data["meta"] = sheet_meta.model_dump()
+        if manifest is not None:
+            if data.get("chords") is not None:
+                data["chords"]["title"] = manifest.title
+            if data.get("tab") is not None:
+                data["tab"]["title"] = manifest.title
         return data
     if manifest is None:
         return {"meta": sheet_meta.model_dump(), "chords": None, "tab": None}

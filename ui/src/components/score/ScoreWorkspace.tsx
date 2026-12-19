@@ -90,7 +90,12 @@ export function ScoreWorkspace() {
     <div className="score-layout">
       <aside className="score-sidebar">
         <div className="score-side-meta">
-          <div className="score-side-title">{current.project.title}</div>
+          <div className="score-side-title" title={`Original file: ${current.project.original_filename}`}>
+            {current.project.title}
+          </div>
+          {current.project.original_filename && current.project.original_filename !== current.project.title && (
+            <div className="proj-orig-file">Source: {current.project.original_filename}</div>
+          )}
           <div className="score-side-sub">
             {ws.manifest?.rhythm?.bpm ? `${Math.round(ws.manifest.rhythm.bpm)} BPM` : ""} ·{" "}
             {ws.manifest?.rhythm?.time_signature || "4/4"} · {fmtSec(ws.manifest?.duration_sec || 0)}
