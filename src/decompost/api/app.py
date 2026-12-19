@@ -1,0 +1,71 @@
+"""FastAPI application factory & static React SPA mount."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from fastapi import FastAPI
+from fastapi.responses import HTMLResponse
+from fastapi.staticfiles import StaticFiles
+
+from .. import __version__
+from ..config import PASS_MODELS, SEPARATION_PRESETS, STEM_META
+from .export import router as export_router
+from .projects import router as projects_router
+from .refine import router as refine_router
+
+STATIC_DIST = Path(__file__).resolve().parent.parent / "static_dist"
+
+
+def create_app() -> FastAPI:
+    app = FastAPI(title="DECOMPOST Studio", version=__version__)
+
+    @app.get("/api/meta")
+    def get_meta():
+        return {
+            "version": __version__,
+            "presets": SEPARATION_PRESETS,
+            "pass_models": PASS_MODELS,
+            "stem_meta": STEM_META,
+            "modules": [
+                {
+                    "id": "stems",
+                    "number": 1,
+                    "label": "Stem Decompiler",
+                    "status": "active",
+                    "description": "Separate, audition, and surgically refine audio stems.",
+                },
+                {
+                    "id": "score",
+                    "number": 2,
+                    "label": "Score, Tab & Lyrics",
+                    "status": "planned",
+                    "description": "Chords, strumming, Guitar/Bass TAB, MusicXML & vocal scripts (reads Finalized Stems).",
+                },
+                {
+                    "id": "remix",
+                    "number": 3,
+                    "label": "Electronic Re-Composer",
+                    "status": "planned",
+                    "description": "Transform finalized stems into chiptune, synthwave & electronic modules.",
+                },
+            ],
+        }
+
+    app.include_router(projects_router)
+    app.include_router(refine_router)
+    app.include_router(export_router)
+
+    if STATIC_DIST.is_dir() and (STATIC_DIST / "index.html").exists():
+        app.mount("/", StaticFiles(directory=str(STATIC_DIST), html=True), name="static")
+    else:
+        @app.get("/", response_class=HTMLResponse)
+        def fallback_root():
+            return (
+                "<h3>DECOMPOST Backend Running</h3>"
+                "<p>Build the frontend with <code>npm --prefix ui run build</code>.</p>"
+            )
+
+    return app
+
+
+app = create_app()

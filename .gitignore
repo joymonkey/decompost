@@ -1,0 +1,55 @@
+# Python & virtual environments
+.venv/
+venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Frontend (React / Vite)
+ui/node_modules/
+ui/dist/
+src/decompost/static_dist/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# Runtime user workspaces, cached stems & downloaded AI model weights
+projects/
+models/
+*.wav
+*.flac
+*.mp3
+*.ogg
+*.m4a
+*.onnx
+*.ckpt
+*.pth
+*.th
+*.safetensors
+
+# Environment & secrets
+.env
+.env.*
+!.env.example
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log
+.vscode/
+.idea/
+*.swp
+*.swo
+PLAN.md
+AGENTS.md

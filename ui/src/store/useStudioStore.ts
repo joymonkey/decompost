@@ -1,0 +1,835 @@
+import { create } from "zustand";
+import { audioEngine, TrackMixSettings } from "../audio/MultiTrackEngine";
+import {
+  BleedType,
+  FreqBand,
+  JobState,
+  LaneViewMode,
+  MetaPayload,
+  MonitorMode,
+  PassId,
+  ProjectPayload,
+  ProjectSummary,
+  RegionSelection,
+  RescueScanResult,
+  RescueScope,
+  StemInspectResult,
+  UiMode,
+} from "../types";
+
+interface StudioStore {
+  meta: MetaPayload | null;
+  projectsList: ProjectSummary[];
+  current: ProjectPayload | null;
+  activeJob: JobState | null;
+  busyMessage: string;
+
+  // Modals & Drawers
+  uiMode: UiMode;
+  libraryOpen: boolean;
+  exportOpen: boolean;
+  historyOpen: boolean;
+  activeModule: string;
+  fineTunePassId: PassId | null;
+  rescueTargetStem: string | null;
+  rescueScan: RescueScanResult | null;
+  rescueSelectedDonors: string[];
+  inspectResult: StemInspectResult | null;
+
+  // Playback & Mix
+  playing: boolean;
+  playheadSec: number;
+  monitorMode: MonitorMode;
+  mix: Record<string, TrackMixSettings>;
+  soloStemId: string | null;
+  laneView: Record<string, LaneViewMode>;
+  loopRange: [number, number] | null;
+
+  // Timeline & Selection
+  zoom: number; // 1..12
+  snapToGrid: boolean;
+  selection: RegionSelection | null;
+
+  // Actions
+  init: () => Promise<void>;
+  refreshLibrary: () => Promise<void>;
+  openProject: (projectId: string) => Promise<void>;
+  importTrack: (file: File, presetId: string, title: string) => Promise<void>;
+  deleteProject: (projectId: string) => Promise<void>;
+
+  togglePlay: () => void;
+  stopPlay: () => void;
+  seek: (sec: number) => void;
+  setMonitorMode: (mode: MonitorMode) => void;
+  setLoopRange: (range: [number, number] | null) => void;
+  toggleSolo: (stemId: string) => void;
+  toggleMute: (stemId: string) => void;
+  setStemGain: (stemId: string, gain: number) => void;
+  setStemPan: (stemId: string, pan: number) => void;
+  toggleLaneView: (stemId: string) => void;
+
+  setZoom: (zoom: number) => void;
+  setSnapToGrid: (snap: boolean) => void;
+  setSelection: (sel: RegionSelection | null) => void;
+  setLibraryOpen: (open: boolean) => void;
+  setExportOpen: (open: boolean) => void;
+  setHistoryOpen: (open: boolean) => void;
+  setUiMode: (mode: UiMode) => void;
+  setActiveModule: (modId: string) => void;
+  setFineTunePassId: (passId: PassId | null) => void;
+  openRescueDrawer: (stemId: string) => Promise<void>;
+  closeRescueDrawer: () => void;
+  setRescueSelectedDonors: (donors: string[]) => void;
+  openInspectModal: (stemId: string) => Promise<void>;
+  closeInspectModal: () => void;
+
+  // Non-destructive DSP actions
+  updateRhythm: (bpmMult?: number, beatShift?: number) => Promise<void>;
+  applyRemask: (
+    passId: PassId,
+    sharpness: number,
+    stemBias: Record<string, number>,
+    debleedGate: number,
+    conserveMix: boolean
+  ) => Promise<void>;
+  switchTake: (passId: PassId, takeId: string) => Promise<void>;
+  rerunPassWithModel: (passId: PassId, modelId: string) => Promise<void>;
+  subsplitStem: (stemId: string, keepStems?: string[]) => Promise<void>;
+  applyInspectActions: (params: {
+    stemId: string;
+    doSubsplit: boolean;
+    keepStems?: string[];
+    splitPresetId?: string;
+    expandPasses?: string[];
+    highPrecision?: boolean;
+    bleedExtracts: { bleed_type: BleedType; destination_stem: string | null; strength: number }[];
+  }) => Promise<void>;
+  extractBleed: (
+    sourceStem: string,
+    bleedType: BleedType,
+    destinationStem: string | null,
+    strength: number
+  ) => Promise<void>;
+  removeBleedExtract: (extractId: string) => Promise<void>;
+  restoreSuppressedStem: (stemId: string) => Promise<void>;
+  hideForcedStem: (stemId: string) => Promise<void>;
+  mergeStem: (fromStem: string, toStem: string) => Promise<void>;
+  applyRegionMove: (toStem: string, band: FreqBand) => Promise<void>;
+  removePatch: (patchId: string) => Promise<void>;
+  applyRescue: (params: {
+    donorStems: string[];
+    scope: RescueScope;
+    startSec?: number | null;
+    endSec?: number | null;
+    minFreqHz: number;
+    maxFreqHz: number;
+    strength: number;
+    includeHarmonics: boolean;
+  }) => Promise<void>;
+  removeRescue: (rescueId: string) => Promise<void>;
+  undo: () => Promise<void>;
+  redo: () => Promise<void>;
+  finalizeStems: () => Promise<void>;
+}
+
+let rafHandle: number | null = null;
+
+function startPlayheadLoop(set: (partial: Partial<StudioStore>) => void, get: () => StudioStore) {
+  if (rafHandle !== null) cancelAnimationFrame(rafHandle);
+  const step = () => {
+    if (!audioEngine.playing) {
+      set({ playing: false, playheadSec: audioEngine.getCurrentTime() });
+      rafHandle = null;
+      return;
+    }
+    set({ playheadSec: audioEngine.getCurrentTime() });
+    rafHandle = requestAnimationFrame(step);
+  };
+  rafHandle = requestAnimationFrame(step);
+  void get;
+}
+
+export const useStudioStore = create<StudioStore>((set, get) => ({
+  meta: null,
+  projectsList: [],
+  current: null,
+  activeJob: null,
+  busyMessage: "",
+
+  uiMode: (typeof window !== "undefined" && localStorage.getItem("decompost_ui_mode") === "advanced") ? "advanced" : "basic",
+  libraryOpen: false,
+  exportOpen: false,
+  historyOpen: false,
+  activeModule: "stems",
+  fineTunePassId: null,
+  rescueTargetStem: null,
+  rescueScan: null,
+  rescueSelectedDonors: [],
+  inspectResult: null,
+
+  playing: false,
+  playheadSec: 0,
+  monitorMode: "stems",
+  mix: {},
+  soloStemId: null,
+  laneView: {},
+  loopRange: null,
+
+  zoom: 1,
+  snapToGrid: true,
+  selection: null,
+
+  init: async () => {
+    const [metaRes, projRes] = await Promise.all([fetch("/api/meta"), fetch("/api/projects")]);
+    const meta: MetaPayload = await metaRes.json();
+    const { projects } = await projRes.json();
+    set({ meta, projectsList: projects });
+
+    if (projects.length > 0) {
+      await get().openProject(projects[0].project_id);
+    } else {
+      set({ libraryOpen: true });
+    }
+  },
+
+  refreshLibrary: async () => {
+    const res = await fetch("/api/projects");
+    if (res.ok) {
+      const { projects } = await res.json();
+      set({ projectsList: projects });
+    }
+  },
+
+  openProject: async (projectId: string) => {
+    audioEngine.stop();
+    set({ busyMessage: "Loading project stems & audio buffers...", playing: false });
+    try {
+      const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
+      if (!res.ok) throw new Error(await res.text());
+      const payload: ProjectPayload = await res.json();
+
+      const nextMix: Record<string, TrackMixSettings> = {};
+      for (const s of payload.project.active_stems) {
+        nextMix[s.id] = get().mix[s.id] || { muted: false, gain: 1.0, pan: 0.0 };
+      }
+
+      set({
+        current: payload,
+        mix: nextMix,
+        soloStemId: null,
+        selection: null,
+        loopRange: null,
+        playheadSec: 0,
+        libraryOpen: false,
+        fineTunePassId: null,
+        rescueTargetStem: null,
+        rescueScan: null,
+        rescueSelectedDonors: [],
+      });
+
+      await audioEngine.loadProjectTracks(
+        payload.project.project_id,
+        payload.project.active_stems.map((s) => s.id),
+        payload.project.updated_at,
+        payload.project.duration_sec
+      );
+      audioEngine.setPosition(0);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  importTrack: async (file: File, presetId: string, title: string) => {
+    audioEngine.stop();
+    const fd = new FormData();
+    fd.append("file", file);
+    fd.append("preset_id", presetId);
+    fd.append("title", title);
+
+    const res = await fetch("/api/projects/import", { method: "POST", body: fd });
+    if (!res.ok) {
+      throw new Error(await res.text());
+    }
+    const { job, project_id } = await res.json();
+    set({ activeJob: job, libraryOpen: false });
+
+    await pollJobUntilDone(job.job_id, (j) => set({ activeJob: j }));
+    const finalJob = get().activeJob;
+    set({ activeJob: null });
+    if (finalJob?.status === "failed") {
+      throw new Error(finalJob.error || "Separation failed");
+    }
+    await get().refreshLibrary();
+    await get().openProject(project_id);
+    if (presetId === "as_is") {
+      await get().openInspectModal("full_mix");
+    }
+  },
+
+  deleteProject: async (projectId: string) => {
+    await fetch(`/api/projects/${encodeURIComponent(projectId)}`, { method: "DELETE" });
+    await get().refreshLibrary();
+    if (get().current?.project.project_id === projectId) {
+      audioEngine.stop();
+      set({ current: null, playing: false, libraryOpen: true });
+    }
+  },
+
+  togglePlay: () => {
+    const cur = get().current;
+    if (!cur) return;
+    if (audioEngine.playing) {
+      const pos = audioEngine.getCurrentTime();
+      audioEngine.stop();
+      audioEngine.setPosition(pos);
+      set({ playing: false, playheadSec: pos });
+    } else {
+      audioEngine.setMonitorMode(get().monitorMode);
+      audioEngine.play(get().playheadSec, get().mix, get().soloStemId);
+      set({ playing: true });
+      startPlayheadLoop(set, get);
+    }
+  },
+
+  stopPlay: () => {
+    audioEngine.stop();
+    const loop = get().loopRange;
+    const resetPos = loop ? loop[0] : 0;
+    audioEngine.setPosition(resetPos);
+    set({ playing: false, playheadSec: resetPos });
+  },
+
+  seek: (sec: number) => {
+    const dur = get().current?.project.duration_sec || 0;
+    const clamped = Math.max(0, Math.min(dur, sec));
+    audioEngine.setPosition(clamped);
+    set({ playheadSec: clamped });
+  },
+
+  setMonitorMode: (mode: MonitorMode) => {
+    audioEngine.setMonitorMode(mode);
+    set({ monitorMode: mode });
+  },
+
+  setLoopRange: (range: [number, number] | null) => {
+    audioEngine.setLoopRange(range);
+    set({ loopRange: range });
+  },
+
+  toggleSolo: (stemId: string) => {
+    const nextSolo = get().soloStemId === stemId ? null : stemId;
+    set({ soloStemId: nextSolo });
+    audioEngine.updateMix(get().mix, nextSolo);
+  },
+
+  toggleMute: (stemId: string) => {
+    const prev = get().mix[stemId] || { muted: false, gain: 1.0, pan: 0.0 };
+    const nextMix = { ...get().mix, [stemId]: { ...prev, muted: !prev.muted } };
+    const nextSolo = !prev.muted && get().soloStemId === stemId ? null : get().soloStemId;
+    set({ mix: nextMix, soloStemId: nextSolo });
+    audioEngine.updateMix(nextMix, nextSolo);
+  },
+
+  setStemGain: (stemId: string, gain: number) => {
+    const prev = get().mix[stemId] || { muted: false, gain: 1.0, pan: 0.0 };
+    const nextMix = { ...get().mix, [stemId]: { ...prev, gain } };
+    set({ mix: nextMix });
+    audioEngine.updateMix(nextMix, get().soloStemId);
+  },
+
+  setStemPan: (stemId: string, pan: number) => {
+    const prev = get().mix[stemId] || { muted: false, gain: 1.0, pan: 0.0 };
+    const nextMix = { ...get().mix, [stemId]: { ...prev, pan } };
+    set({ mix: nextMix });
+    audioEngine.updateMix(nextMix, get().soloStemId);
+  },
+
+  toggleLaneView: (stemId: string) => {
+    const curMode = get().laneView[stemId] || "waveform";
+    set({
+      laneView: {
+        ...get().laneView,
+        [stemId]: curMode === "waveform" ? "spectrogram" : "waveform",
+      },
+    });
+  },
+
+  setZoom: (zoom: number) => set({ zoom: Math.max(1, Math.min(12, zoom)) }),
+  setSnapToGrid: (snap: boolean) => set({ snapToGrid: snap }),
+  setSelection: (sel: RegionSelection | null) => set({ selection: sel }),
+  setLibraryOpen: (open: boolean) => set({ libraryOpen: open }),
+  setExportOpen: (open: boolean) => set({ exportOpen: open }),
+  setHistoryOpen: (open: boolean) => set({ historyOpen: open }),
+  setUiMode: (mode: UiMode) => {
+    try {
+      localStorage.setItem("decompost_ui_mode", mode);
+    } catch {
+      // ignore storage quota errors
+    }
+    set({ uiMode: mode });
+  },
+  setActiveModule: (modId: string) => set({ activeModule: modId }),
+  setFineTunePassId: (passId: PassId | null) =>
+    set(
+      passId
+        ? { fineTunePassId: passId, rescueTargetStem: null, rescueScan: null, rescueSelectedDonors: [] }
+        : { fineTunePassId: null }
+    ),
+
+  openRescueDrawer: async (stemId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    if (get().rescueTargetStem === stemId) {
+      set({ rescueTargetStem: null, rescueScan: null, rescueSelectedDonors: [] });
+      return;
+    }
+    set({
+      fineTunePassId: null,
+      rescueTargetStem: stemId,
+      rescueScan: null,
+      rescueSelectedDonors: [],
+      busyMessage: `Scanning for missing ${stemId} sections across other stems...`,
+    });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/rescue-scan/${encodeURIComponent(stemId)}`
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const scan: RescueScanResult = await res.json();
+      const rec = scan.donors.filter((d) => d.recommended).map((d) => d.stem_id);
+      const fallback = scan.donors[0] ? [scan.donors[0].stem_id] : [];
+      set({
+        rescueScan: scan,
+        rescueSelectedDonors: rec.length > 0 ? rec : fallback,
+      });
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  closeRescueDrawer: () =>
+    set({ rescueTargetStem: null, rescueScan: null, rescueSelectedDonors: [] }),
+
+  setRescueSelectedDonors: (donors: string[]) => set({ rescueSelectedDonors: donors }),
+
+  openInspectModal: async (stemId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: `Analyzing contents & mixed-in bleed inside ${stemId}...` });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/inspect-stem/${encodeURIComponent(stemId)}`
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const result: StemInspectResult = await res.json();
+      set({ inspectResult: result });
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  closeInspectModal: () => set({ inspectResult: null }),
+
+  updateRhythm: async (bpmMult?: number, beatShift?: number) => {
+    const cur = get().current;
+    if (!cur) return;
+    const res = await fetch(`/api/projects/${cur.project.project_id}/rhythm`, {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ bpm_multiplier: bpmMult, beat_shift: beatShift }),
+    });
+    if (res.ok) set({ current: await res.json() });
+  },
+
+  applyRemask: async (passId, sharpness, stemBias, debleedGate, conserveMix) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Re-masking stems via STFT Wiener projection..." });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/remask`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          pass_id: passId,
+          sharpness,
+          stem_bias: stemBias,
+          debleed_gate: debleedGate,
+          conserve_mix: conserveMix,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  switchTake: async (passId, takeId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: `Switching ${passId} to ${takeId}...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/switch-take`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pass_id: passId, take_id: takeId }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  rerunPassWithModel: async (passId, modelId) => {
+    const cur = get().current;
+    if (!cur) return;
+    const res = await fetch(`/api/projects/${cur.project.project_id}/rerun-pass`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pass_id: passId, model_id: modelId }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const { job } = await res.json();
+    set({ activeJob: job });
+    await pollJobUntilDone(job.job_id, (j) => set({ activeJob: j }));
+    const finished = get().activeJob;
+    set({ activeJob: null });
+    if (finished?.status === "failed") {
+      throw new Error(finished.error || "Alternate model separation failed");
+    }
+    const fresh = await fetch(`/api/projects/${cur.project.project_id}`);
+    if (fresh.ok) {
+      await applyUpdatedProjectPayload(await fresh.json(), set, get);
+    }
+  },
+
+  subsplitStem: async (stemId, keepStems) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ inspectResult: null });
+    const res = await fetch(`/api/projects/${cur.project.project_id}/subsplit/${stemId}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ keep_stems: keepStems ?? null }),
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const { job } = await res.json();
+    set({ activeJob: job });
+    await pollJobUntilDone(job.job_id, (j) => set({ activeJob: j }));
+    const finished = get().activeJob;
+    set({ activeJob: null });
+    if (finished?.status === "failed") {
+      throw new Error(finished.error || "Sub-split failed");
+    }
+    const fresh = await fetch(`/api/projects/${cur.project.project_id}`);
+    if (fresh.ok) {
+      await applyUpdatedProjectPayload(await fresh.json(), set, get);
+      await get().refreshLibrary();
+    }
+  },
+
+  applyInspectActions: async ({
+    stemId,
+    doSubsplit,
+    keepStems,
+    splitPresetId,
+    expandPasses,
+    highPrecision,
+    bleedExtracts,
+  }) => {
+    const cur = get().current;
+    if (!cur) return;
+    if (!doSubsplit && bleedExtracts.length === 0) return;
+
+    set({
+      inspectResult: null,
+      busyMessage: doSubsplit ? "" : `Applying bleed cleanup on ${stemId}...`,
+    });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/apply-inspect/${encodeURIComponent(stemId)}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            do_subsplit: doSubsplit,
+            keep_stems: keepStems ?? null,
+            split_preset_id: splitPresetId ?? null,
+            expand_passes: expandPasses ?? null,
+            high_precision: Boolean(highPrecision),
+            bleed_extracts: bleedExtracts,
+          }),
+        }
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const data = await res.json();
+      if (data.mode === "job" && data.job) {
+        set({ activeJob: data.job });
+        await pollJobUntilDone(data.job.job_id, (j) => set({ activeJob: j }));
+        const finished = get().activeJob;
+        set({ activeJob: null });
+        if (finished?.status === "failed") {
+          throw new Error(finished.error || "Sub-split failed");
+        }
+        const fresh = await fetch(`/api/projects/${cur.project.project_id}`);
+        if (fresh.ok) {
+          await applyUpdatedProjectPayload(await fresh.json(), set, get);
+          await get().refreshLibrary();
+        }
+      } else if (data.payload) {
+        await applyUpdatedProjectPayload(data.payload, set, get);
+      }
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  extractBleed: async (sourceStem, bleedType, destinationStem, strength) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ inspectResult: null, busyMessage: `Extracting ${bleedType.replace("_", " ")} bleed from ${sourceStem}...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/extract-bleed`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_stem: sourceStem,
+          bleed_type: bleedType,
+          destination_stem: destinationStem,
+          strength,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  removeBleedExtract: async (extractId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Removing bleed extraction..." });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/extract-bleed/${extractId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  restoreSuppressedStem: async (stemId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: `Restoring ${stemId} lane...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/restore-stem/${stemId}`, {
+        method: "POST",
+      });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  hideForcedStem: async (stemId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: `Removing ${stemId} lane...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/hide-stem/${stemId}`, {
+        method: "POST",
+      });
+      if (res.ok) {
+        if (get().soloStemId === stemId) set({ soloStemId: null });
+        if (get().rescueTargetStem === stemId) set({ rescueTargetStem: null, rescueScan: null, rescueSelectedDonors: [] });
+        await applyUpdatedProjectPayload(await res.json(), set, get);
+      }
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  mergeStem: async (fromStem, toStem) => {
+    const cur = get().current;
+    if (!cur || fromStem === toStem) return;
+    set({ busyMessage: `Moving ${fromStem} into ${toStem}...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/merge-stem`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ from_stem: fromStem, to_stem: toStem }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      if (get().soloStemId === fromStem) set({ soloStemId: null });
+      if (get().rescueTargetStem === fromStem) set({ rescueTargetStem: null, rescueScan: null, rescueSelectedDonors: [] });
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  applyRegionMove: async (toStem, band) => {
+    const cur = get().current;
+    const sel = get().selection;
+    if (!cur || !sel) return;
+    set({ busyMessage: `Moving region to ${toStem} (${band})...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/patches`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          start_sec: sel.startSec,
+          end_sec: sel.endSec,
+          from_stem: sel.stemId,
+          to_stem: toStem,
+          band,
+          crossfade_ms: 15.0,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      set({ selection: null });
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  removePatch: async (patchId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Removing region patch..." });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/patches/${patchId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  applyRescue: async (params) => {
+    const cur = get().current;
+    const target = get().rescueTargetStem;
+    if (!cur || !target || params.donorStems.length === 0) return;
+    set({ busyMessage: `Extracting missing ${target} notes from selected donor stem(s)...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/rescues`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target_stem: target,
+          donor_stems: params.donorStems,
+          scope: params.scope,
+          start_sec: params.startSec ?? null,
+          end_sec: params.endSec ?? null,
+          min_freq_hz: params.minFreqHz,
+          max_freq_hz: params.maxFreqHz,
+          strength: params.strength,
+          include_harmonics: params.includeHarmonics,
+        }),
+      });
+      if (!res.ok) throw new Error(await res.text());
+      const updated: ProjectPayload = await res.json();
+      await applyUpdatedProjectPayload(updated, set, get);
+      // Refresh diagnostic scan so remaining gaps reflect the newly recovered audio
+      const scanRes = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/rescue-scan/${encodeURIComponent(target)}`
+      );
+      if (scanRes.ok) {
+        set({ rescueScan: await scanRes.json() });
+      }
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  removeRescue: async (rescueId) => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Removing stem rescue..." });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/rescues/${rescueId}`, {
+        method: "DELETE",
+      });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  undo: async () => {
+    const cur = get().current;
+    if (!cur || !cur.project.can_undo) return;
+    set({ busyMessage: `Undoing: ${cur.project.undo_label}...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/undo`, { method: "POST" });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  redo: async () => {
+    const cur = get().current;
+    if (!cur || !cur.project.can_redo) return;
+    set({ busyMessage: `Redoing: ${cur.project.redo_label}...` });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/redo`, { method: "POST" });
+      if (res.ok) await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  finalizeStems: async () => {
+    const cur = get().current;
+    if (!cur) return;
+    set({ busyMessage: "Writing lossless finalized stems & manifest.json..." });
+    try {
+      const res = await fetch(`/api/projects/${cur.project.project_id}/finalize`, { method: "POST" });
+      if (!res.ok) throw new Error(await res.text());
+      const payload = await res.json();
+      set({ current: payload });
+      await get().refreshLibrary();
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+}));
+
+async function applyUpdatedProjectPayload(
+  payload: ProjectPayload,
+  set: (partial: Partial<StudioStore>) => void,
+  get: () => StudioStore
+) {
+  const prevMix = get().mix;
+  const nextMix: Record<string, TrackMixSettings> = {};
+  for (const s of payload.project.active_stems) {
+    nextMix[s.id] = prevMix[s.id] || { muted: false, gain: 1.0, pan: 0.0 };
+  }
+  set({ current: payload, mix: nextMix });
+  await audioEngine.loadProjectTracks(
+    payload.project.project_id,
+    payload.project.active_stems.map((s) => s.id),
+    payload.project.updated_at,
+    payload.project.duration_sec
+  );
+}
+
+async function pollJobUntilDone(jobId: string, onUpdate: (j: JobState) => void): Promise<void> {
+  while (true) {
+    const res = await fetch(`/api/jobs/${encodeURIComponent(jobId)}`);
+    if (!res.ok) break;
+    const j: JobState = await res.json();
+    onUpdate(j);
+    if (j.status === "completed" || j.status === "failed") {
+      break;
+    }
+    await new Promise((r) => setTimeout(r, 350));
+  }
+}
