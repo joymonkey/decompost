@@ -12,6 +12,7 @@ from ..config import PASS_MODELS, SEPARATION_PRESETS, STEM_META
 from .export import router as export_router
 from .projects import router as projects_router
 from .refine import router as refine_router
+from .remix import router as remix_router
 from .score import router as score_router
 
 STATIC_DIST = Path(__file__).resolve().parent.parent / "static_dist"
@@ -46,8 +47,8 @@ def create_app() -> FastAPI:
                     "id": "remix",
                     "number": 3,
                     "label": "Electronic Re-Composer",
-                    "status": "planned",
-                    "description": "Transform finalized stems into chiptune, synthwave & electronic modules.",
+                    "status": "active",
+                    "description": "Re-compose finalized stems with chiptune, electronic, acoustic & custom sample kits.",
                 },
             ],
         }
@@ -56,6 +57,7 @@ def create_app() -> FastAPI:
     app.include_router(refine_router)
     app.include_router(export_router)
     app.include_router(score_router)
+    app.include_router(remix_router)
 
     if STATIC_DIST.is_dir() and (STATIC_DIST / "index.html").exists():
         app.mount("/", StaticFiles(directory=str(STATIC_DIST), html=True), name="static")

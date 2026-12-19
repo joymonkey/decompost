@@ -1,10 +1,11 @@
-import { Loader2, Lock } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { useEffect } from "react";
 import { ExportModal } from "./components/ExportModal";
 import { FineTuneDrawer } from "./components/FineTuneDrawer";
 import { HistoryModal } from "./components/HistoryModal";
 import { LibraryModal } from "./components/LibraryModal";
 import { RegionMoveToolbar } from "./components/RegionMoveToolbar";
+import { RemixWorkspace } from "./components/remix/RemixWorkspace";
 import { ScoreWorkspace } from "./components/score/ScoreWorkspace";
 import { StemInspectModal } from "./components/StemInspectModal";
 import { StemRescueDrawer } from "./components/StemRescueDrawer";
@@ -20,10 +21,10 @@ export function App() {
   const busyMessage = useStudioStore((s) => s.busyMessage);
   const activeModule = useStudioStore((s) => s.activeModule);
   const activeSheet = useStudioStore((s) => s.activeSheet);
-  const setActiveModule = useStudioStore((s) => s.setActiveModule);
   const setLibraryOpen = useStudioStore((s) => s.setLibraryOpen);
   const togglePlay = useStudioStore((s) => s.togglePlay);
   const toggleScorePlay = useStudioStore((s) => s.toggleScorePlay);
+  const toggleRemixPlay = useStudioStore((s) => s.toggleRemixPlay);
 
   useEffect(() => {
     init();
@@ -40,7 +41,9 @@ export function App() {
         )
       ) {
         e.preventDefault();
-        if (activeModule === "score" && activeSheet) {
+        if (activeModule === "remix") {
+          toggleRemixPlay();
+        } else if (activeModule === "score" && activeSheet) {
           toggleScorePlay(activeSheet.meta.stem_id);
         } else {
           togglePlay();
@@ -49,7 +52,7 @@ export function App() {
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [togglePlay, toggleScorePlay, activeModule, activeSheet]);
+  }, [togglePlay, toggleScorePlay, toggleRemixPlay, activeModule, activeSheet]);
 
   return (
     <div className="app-shell">
@@ -80,23 +83,8 @@ export function App() {
       <main className="main-area">
         {activeModule === "score" ? (
           <ScoreWorkspace />
-        ) : activeModule !== "stems" ? (
-          <div className="planned-module-placeholder">
-            <Lock size={32} />
-            <h2>Module 3: Electronic &amp; Chiptune Re-Composer</h2>
-            <p>
-              This module is planned for a future phase and will read{" "}
-              <code>finalized/manifest.json</code> directly from Module 1 once you finalize your stems.
-            </p>
-            {current?.project.finalized_at && (
-              <div className="fin-ready-note">
-                Current project <strong>{current.project.title}</strong> already has finalized stems locked and ready!
-              </div>
-            )}
-            <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
-              Return to Module 1: Stem Decompiler
-            </button>
-          </div>
+        ) : activeModule === "remix" ? (
+          <RemixWorkspace />
         ) : current ? (
           <>
             <TransportBar />

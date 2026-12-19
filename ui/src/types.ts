@@ -494,3 +494,68 @@ export interface ScoreSheetDetailPayload {
   drums?: DrumSheetPayload | null;
   workspace?: ScoreWorkspacePayload;
 }
+
+// ---------------------------------------------------------------------------
+// Module 3: Electronic & Chiptune Re-Composer
+// ---------------------------------------------------------------------------
+
+export type RemixSourceMode = "original" | "recomposed";
+export type DrumKitCategory = "chiptune" | "electronic" | "acoustic" | "lofi" | "custom";
+
+export interface DrumKitInfo {
+  id: string;
+  name: string;
+  category: DrumKitCategory;
+  backend: "procedural" | "sample_folder" | "soundfont";
+  description: string;
+  accent_color: string;
+  gm_midi_map: Record<string, number>;
+}
+
+export interface RemixStemCapability {
+  supported: boolean;
+  kind: "drums" | null;
+  label: string;
+}
+
+export interface RemixStemOption {
+  id: string;
+  label: string;
+  role: string;
+  color: string;
+  has_rendered: boolean;
+  capabilities: RemixStemCapability;
+}
+
+export interface RemixTrackState {
+  stem_id: string;
+  source_mode: RemixSourceMode;
+  kit_id: string;
+  quantize_strength: number;
+  sensitivity: DrumSensitivity;
+  kit_mode: DrumKitMode;
+  gain: number;
+  pan: number;
+  muted: boolean;
+  rendered_version: string;
+  hit_count: number;
+}
+
+export interface RemixWorkspaceData {
+  schema_version: number;
+  finalized_at_snapshot: string;
+  tracks: Record<string, RemixTrackState>;
+}
+
+export interface RemixWorkspacePayload {
+  is_finalized: boolean;
+  project_id: string;
+  title: string;
+  finalized_at?: string;
+  duration_sec?: number;
+  bpm?: number;
+  time_signature?: string;
+  kits: DrumKitInfo[];
+  stems: RemixStemOption[];
+  workspace: RemixWorkspaceData | null;
+}

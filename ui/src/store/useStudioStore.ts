@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import { audioEngine, TrackMixSettings } from "../audio/MultiTrackEngine";
+import { remixAudioEngine } from "../audio/RemixAudioEngine";
 import {
   BleedType,
   ChordDetail,
@@ -15,6 +16,8 @@ import {
   ProjectPayload,
   ProjectSummary,
   RegionSelection,
+  RemixSourceMode,
+  RemixWorkspacePayload,
   RescueScanResult,
   RescueScope,
   ScoreAuditionMode,
@@ -180,9 +183,45 @@ interface StudioStore {
   updateScoreKey: (keyRoot: number, keyMode: KeyMode) => Promise<void>;
   playScoreFromSec: (sec: number, stemId: string) => void;
   toggleScorePlay: (stemId: string) => void;
+
+  // Module 3: Electronic & Chiptune Re-Composer
+  remixWorkspace: RemixWorkspacePayload | null;
+  remixSelectedStemId: string | null;
+  remixPlaying: boolean;
+  remixPlayheadSec: number;
+  remixSoloStemId: string | null;
+  remixCompareOriginal: boolean;
+  remixRenderingStemId: string | null;
+  remixAudioReady: boolean;
+  loadRemixWorkspace: () => Promise<void>;
+  selectRemixStem: (stemId: string) => void;
+  updateRemixTrack: (
+    stemId: string,
+    patch: {
+      source_mode?: RemixSourceMode;
+      kit_id?: string;
+      quantize_strength?: number;
+      sensitivity?: DrumSensitivity;
+      kit_mode?: DrumKitMode;
+      gain?: number;
+      pan?: number;
+      muted?: boolean;
+      force_render?: boolean;
+    }
+  ) => Promise<void>;
+  toggleRemixPlay: () => void;
+  stopRemixPlay: () => void;
+  seekRemix: (sec: number) => void;
+  toggleRemixSolo: (stemId: string) => void;
+  toggleRemixMute: (stemId: string) => void;
+  setRemixStemGain: (stemId: string, gain: number) => void;
+  setRemixStemPan: (stemId: string, pan: number) => void;
+  setRemixCompareOriginal: (on: boolean) => void;
+  auditionDrumKit: (kitId: string, piece?: string) => Promise<void>;
 }
 
 let rafHandle: number | null = null;
+let remixRafHandle: number | null = null;
 
 function startPlayheadLoop(set: (partial: Partial<StudioStore>) => void, get: () => StudioStore) {
   if (rafHandle !== null) cancelAnimationFrame(rafHandle);
@@ -197,6 +236,54 @@ function startPlayheadLoop(set: (partial: Partial<StudioStore>) => void, get: ()
   };
   rafHandle = requestAnimationFrame(step);
   void get;
+}
+
+function startRemixPlayheadLoop(set: (partial: Partial<StudioStore>) => void) {
+  if (remixRafHandle !== null) cancelAnimationFrame(remixRafHandle);
+  const step = () => {
+    if (!remixAudioEngine.playing) {
+      set({ remixPlaying: false, remixPlayheadSec: remixAudioEngine.getCurrentTime() });
+      remixRafHandle = null;
+      return;
+    }
+    set({ remixPlayheadSec: remixAudioEngine.getCurrentTime() });
+    remixRafHandle = requestAnimationFrame(step);
+  };
+  remixRafHandle = requestAnimationFrame(step);
+}
+
+function buildRemixMixMap(ws: RemixWorkspacePayload | null): Record<string, TrackMixSettings> {
+  const out: Record<string, TrackMixSettings> = {};
+  if (!ws?.workspace) return out;
+  for (const s of ws.stems) {
+    const tr = ws.workspace.tracks[s.id];
+    out[s.id] = {
+      muted: tr?.muted ?? false,
+      gain: tr?.gain ?? 1.0,
+      pan: tr?.pan ?? 0.0,
+    };
+  }
+  return out;
+}
+
+const remixPersistTimers: Record<string, ReturnType<typeof setTimeout>> = {};
+function scheduleRemixMixPersist(
+  projectId: string,
+  stemId: string,
+  patch: { gain?: number; pan?: number; muted?: boolean }
+) {
+  const key = `${projectId}::${stemId}`;
+  if (remixPersistTimers[key]) clearTimeout(remixPersistTimers[key]);
+  remixPersistTimers[key] = setTimeout(() => {
+    void fetch(
+      `/api/projects/${encodeURIComponent(projectId)}/remix/tracks/${encodeURIComponent(stemId)}`,
+      {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(patch),
+      }
+    );
+  }, 180);
 }
 
 export const useStudioStore = create<StudioStore>((set, get) => ({
@@ -235,6 +322,15 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   scoreImportOpen: false,
   scoreAuditionMode: "stem",
 
+  remixWorkspace: null,
+  remixSelectedStemId: null,
+  remixPlaying: false,
+  remixPlayheadSec: 0,
+  remixSoloStemId: null,
+  remixCompareOriginal: false,
+  remixRenderingStemId: null,
+  remixAudioReady: false,
+
   init: async () => {
     const [metaRes, projRes] = await Promise.all([fetch("/api/meta"), fetch("/api/projects")]);
     const meta: MetaPayload = await metaRes.json();
@@ -258,7 +354,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
 
   openProject: async (projectId: string) => {
     audioEngine.stop();
-    set({ busyMessage: "Loading project stems & audio buffers...", playing: false });
+    remixAudioEngine.clearCache();
+    set({ busyMessage: "Loading project stems & audio buffers...", playing: false, remixPlaying: false });
     try {
       const res = await fetch(`/api/projects/${encodeURIComponent(projectId)}`);
       if (!res.ok) throw new Error(await res.text());
@@ -285,6 +382,13 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         activeSheetId: null,
         activeSheet: null,
         scoreImportOpen: false,
+        remixWorkspace: null,
+        remixSelectedStemId: null,
+        remixPlayheadSec: 0,
+        remixSoloStemId: null,
+        remixCompareOriginal: false,
+        remixRenderingStemId: null,
+        remixAudioReady: false,
       });
 
       await audioEngine.loadProjectTracks(
@@ -296,6 +400,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       audioEngine.setPosition(0);
       if (get().activeModule === "score") {
         await get().loadScoreWorkspace();
+      } else if (get().activeModule === "remix") {
+        await get().loadRemixWorkspace();
       }
     } finally {
       set({ busyMessage: "" });
@@ -451,10 +557,21 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
   setActiveModule: (modId: string) => {
     const prev = get().activeModule;
+    if (modId === "remix" && prev !== "remix") {
+      audioEngine.stop();
+      set({ playing: false });
+    } else if (prev === "remix" && modId !== "remix") {
+      remixAudioEngine.stop();
+      set({ remixPlaying: false });
+    }
     set({ activeModule: modId });
     if (modId === "score") {
       if (get().current) {
         void get().loadScoreWorkspace();
+      }
+    } else if (modId === "remix") {
+      if (get().current) {
+        void get().loadRemixWorkspace();
       }
     } else if (prev === "score") {
       // Restore Module 1 monitor/mix settings when returning from Score auditioning
@@ -891,6 +1008,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       await get().refreshLibrary();
       if (get().activeModule === "score") {
         await get().loadScoreWorkspace();
+      } else if (get().activeModule === "remix") {
+        await get().loadRemixWorkspace();
       }
     } finally {
       set({ busyMessage: "" });
@@ -1099,6 +1218,231 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     } else {
       get().playScoreFromSec(get().playheadSec, stemId);
     }
+  },
+
+  // ---------------------------------------------------------------------------
+  // Module 3: Electronic & Chiptune Re-Composer
+  // ---------------------------------------------------------------------------
+
+  loadRemixWorkspace: async () => {
+    const cur = get().current;
+    if (!cur) {
+      set({ remixWorkspace: null, remixSelectedStemId: null, remixAudioReady: false });
+      return;
+    }
+    const pid = cur.project.project_id;
+    const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/remix/workspace`);
+    if (!res.ok) return;
+    const payload: RemixWorkspacePayload = await res.json();
+
+    const prevSel = get().remixSelectedStemId;
+    const firstSupported = payload.stems.find((s) => s.capabilities.supported)?.id || null;
+    const keepSel =
+      prevSel && payload.stems.some((s) => s.id === prevSel)
+        ? prevSel
+        : (firstSupported || payload.stems[0]?.id || null);
+
+    set({ remixWorkspace: payload, remixSelectedStemId: keepSel });
+
+    if (payload.is_finalized && payload.finalized_at && payload.duration_sec) {
+      await remixAudioEngine.loadFinalizedTracks(
+        pid,
+        payload.stems.map((s) => s.id),
+        payload.finalized_at,
+        payload.duration_sec
+      );
+      if (payload.workspace) {
+        const sources: Record<string, RemixSourceMode> = {};
+        for (const [sid, tr] of Object.entries(payload.workspace.tracks)) {
+          sources[sid] = tr.source_mode;
+        }
+        remixAudioEngine.syncTrackSources(sources);
+        await Promise.all(
+          payload.stems
+            .filter((s) => s.has_rendered && payload.workspace!.tracks[s.id]?.rendered_version)
+            .map((s) =>
+              remixAudioEngine.loadRenderedTrack(
+                pid,
+                s.id,
+                payload.workspace!.tracks[s.id].rendered_version
+              )
+            )
+        );
+      }
+      set({ remixAudioReady: true });
+    } else {
+      remixAudioEngine.clearCache();
+      set({ remixAudioReady: false });
+    }
+  },
+
+  selectRemixStem: (stemId: string) => set({ remixSelectedStemId: stemId }),
+
+  updateRemixTrack: async (stemId, patch) => {
+    const cur = get().current;
+    const ws = get().remixWorkspace;
+    if (!cur || !ws) return;
+    const pid = cur.project.project_id;
+
+    // Instant optimistic swap if switching to an already-rendered track
+    const existingStem = ws.stems.find((s) => s.id === stemId);
+    const willProbablyRender =
+      Boolean(existingStem?.capabilities.supported) &&
+      (Boolean(patch.force_render) ||
+        patch.kit_id !== undefined ||
+        patch.quantize_strength !== undefined ||
+        patch.sensitivity !== undefined ||
+        patch.kit_mode !== undefined ||
+        (patch.source_mode === "recomposed" && !existingStem?.has_rendered));
+
+    if (patch.source_mode && (!willProbablyRender || patch.source_mode === "original")) {
+      remixAudioEngine.setTrackSource(stemId, patch.source_mode);
+    }
+
+    if (willProbablyRender) {
+      set({ remixRenderingStemId: stemId });
+    }
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(pid)}/remix/tracks/${encodeURIComponent(stemId)}`,
+        {
+          method: "PUT",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(patch),
+        }
+      );
+      if (!res.ok) throw new Error(await res.text());
+      const updated: RemixWorkspacePayload = await res.json();
+      set({ remixWorkspace: updated });
+
+      const tr = updated.workspace?.tracks[stemId];
+      if (tr) {
+        if (tr.rendered_version) {
+          await remixAudioEngine.loadRenderedTrack(pid, stemId, tr.rendered_version);
+        }
+        remixAudioEngine.setTrackSource(stemId, tr.source_mode);
+        remixAudioEngine.updateMix(buildRemixMixMap(updated), get().remixSoloStemId);
+      }
+    } finally {
+      if (get().remixRenderingStemId === stemId) {
+        set({ remixRenderingStemId: null });
+      }
+    }
+  },
+
+  toggleRemixPlay: () => {
+    const ws = get().remixWorkspace;
+    if (!ws || !ws.is_finalized) return;
+    if (remixAudioEngine.playing) {
+      const pos = remixAudioEngine.getCurrentTime();
+      remixAudioEngine.stop();
+      remixAudioEngine.setPosition(pos);
+      set({ remixPlaying: false, remixPlayheadSec: pos });
+    } else {
+      audioEngine.stop();
+      set({ playing: false });
+      remixAudioEngine.play(get().remixPlayheadSec, buildRemixMixMap(ws), get().remixSoloStemId);
+      set({ remixPlaying: true });
+      startRemixPlayheadLoop(set);
+    }
+  },
+
+  stopRemixPlay: () => {
+    remixAudioEngine.stop();
+    remixAudioEngine.setPosition(0);
+    set({ remixPlaying: false, remixPlayheadSec: 0 });
+  },
+
+  seekRemix: (sec: number) => {
+    const dur = get().remixWorkspace?.duration_sec || 0;
+    const clamped = Math.max(0, Math.min(dur, sec));
+    remixAudioEngine.setPosition(clamped);
+    set({ remixPlayheadSec: clamped });
+  },
+
+  toggleRemixSolo: (stemId: string) => {
+    const nextSolo = get().remixSoloStemId === stemId ? null : stemId;
+    set({ remixSoloStemId: nextSolo });
+    remixAudioEngine.updateMix(buildRemixMixMap(get().remixWorkspace), nextSolo);
+  },
+
+  toggleRemixMute: (stemId: string) => {
+    const cur = get().current;
+    const ws = get().remixWorkspace;
+    if (!cur || !ws?.workspace?.tracks[stemId]) return;
+    const tr = ws.workspace.tracks[stemId];
+    const nextMuted = !tr.muted;
+    const nextWs: RemixWorkspacePayload = {
+      ...ws,
+      workspace: {
+        ...ws.workspace,
+        tracks: {
+          ...ws.workspace.tracks,
+          [stemId]: { ...tr, muted: nextMuted },
+        },
+      },
+    };
+    set({ remixWorkspace: nextWs });
+    remixAudioEngine.updateMix(buildRemixMixMap(nextWs), get().remixSoloStemId);
+    scheduleRemixMixPersist(cur.project.project_id, stemId, { muted: nextMuted });
+  },
+
+  setRemixStemGain: (stemId: string, gain: number) => {
+    const cur = get().current;
+    const ws = get().remixWorkspace;
+    if (!cur || !ws?.workspace?.tracks[stemId]) return;
+    const tr = ws.workspace.tracks[stemId];
+    const clamped = Math.max(0, Math.min(1.5, gain));
+    const nextWs: RemixWorkspacePayload = {
+      ...ws,
+      workspace: {
+        ...ws.workspace,
+        tracks: {
+          ...ws.workspace.tracks,
+          [stemId]: { ...tr, gain: clamped },
+        },
+      },
+    };
+    set({ remixWorkspace: nextWs });
+    remixAudioEngine.updateMix(buildRemixMixMap(nextWs), get().remixSoloStemId);
+    scheduleRemixMixPersist(cur.project.project_id, stemId, { gain: clamped });
+  },
+
+  setRemixStemPan: (stemId: string, pan: number) => {
+    const cur = get().current;
+    const ws = get().remixWorkspace;
+    if (!cur || !ws?.workspace?.tracks[stemId]) return;
+    const tr = ws.workspace.tracks[stemId];
+    const clamped = Math.max(-1, Math.min(1, pan));
+    const nextWs: RemixWorkspacePayload = {
+      ...ws,
+      workspace: {
+        ...ws.workspace,
+        tracks: {
+          ...ws.workspace.tracks,
+          [stemId]: { ...tr, pan: clamped },
+        },
+      },
+    };
+    set({ remixWorkspace: nextWs });
+    remixAudioEngine.updateMix(buildRemixMixMap(nextWs), get().remixSoloStemId);
+    scheduleRemixMixPersist(cur.project.project_id, stemId, { pan: clamped });
+  },
+
+  setRemixCompareOriginal: (on: boolean) => {
+    set({ remixCompareOriginal: on });
+    remixAudioEngine.setCompareOriginal(on);
+  },
+
+  auditionDrumKit: async (kitId: string, piece = "groove") => {
+    const cur = get().current;
+    if (!cur) return;
+    const bpm =
+      get().remixWorkspace?.bpm ||
+      (cur.project.rhythm.raw_bpm * (cur.project.rhythm.bpm_multiplier || 1)) ||
+      120;
+    const url = `/api/projects/${encodeURIComponent(cur.project.project_id)}/remix/kits/${encodeURIComponent(kitId)}/preview?piece=${encodeURIComponent(piece)}&bpm=${encodeURIComponent(String(Math.round(bpm)))}`;
+    await remixAudioEngine.playOneShot(url, piece === "groove");
   },
 }));
 
