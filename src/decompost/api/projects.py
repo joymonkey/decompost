@@ -21,6 +21,7 @@ from ..engine.visuals import load_visuals_cache
 from ..models.jobs import JOBS
 from ..models.project import (
     BleedExtractPatch,
+    CustomStemDef,
     DereverbPatch,
     FinalizedManifest,
     PassState,
@@ -242,6 +243,8 @@ def undo_edit(project_id: str):
             rescues=[RescuePatch.model_validate(r.model_dump()) for r in st.rescues],
             bleed_extracts=[BleedExtractPatch.model_validate(b.model_dump()) for b in st.bleed_extracts],
             dereverbs=[DereverbPatch.model_validate(d.model_dump()) for d in st.dereverbs],
+            custom_stems={k: CustomStemDef.model_validate(v.model_dump()) for k, v in st.custom_stems.items()},
+            stem_labels=dict(st.stem_labels),
             merges=dict(st.merges),
             hidden_stems=list(st.hidden_stems),
         )
@@ -251,6 +254,8 @@ def undo_edit(project_id: str):
     st.rescues = [RescuePatch.model_validate(r) for r in snap.rescues]
     st.bleed_extracts = [BleedExtractPatch.model_validate(b) for b in snap.bleed_extracts]
     st.dereverbs = [DereverbPatch.model_validate(d) for d in snap.dereverbs]
+    st.custom_stems = {k: CustomStemDef.model_validate(v) for k, v in snap.custom_stems.items()}
+    st.stem_labels = dict(snap.stem_labels)
     st.merges = dict(snap.merges)
     st.hidden_stems = list(snap.hidden_stems)
     st.finalized_at = None
@@ -274,6 +279,8 @@ def redo_edit(project_id: str):
             rescues=[RescuePatch.model_validate(r.model_dump()) for r in st.rescues],
             bleed_extracts=[BleedExtractPatch.model_validate(b.model_dump()) for b in st.bleed_extracts],
             dereverbs=[DereverbPatch.model_validate(d.model_dump()) for d in st.dereverbs],
+            custom_stems={k: CustomStemDef.model_validate(v.model_dump()) for k, v in st.custom_stems.items()},
+            stem_labels=dict(st.stem_labels),
             merges=dict(st.merges),
             hidden_stems=list(st.hidden_stems),
         )
@@ -283,6 +290,8 @@ def redo_edit(project_id: str):
     st.rescues = [RescuePatch.model_validate(r) for r in snap.rescues]
     st.bleed_extracts = [BleedExtractPatch.model_validate(b) for b in snap.bleed_extracts]
     st.dereverbs = [DereverbPatch.model_validate(d) for d in snap.dereverbs]
+    st.custom_stems = {k: CustomStemDef.model_validate(v) for k, v in snap.custom_stems.items()}
+    st.stem_labels = dict(snap.stem_labels)
     st.merges = dict(snap.merges)
     st.hidden_stems = list(snap.hidden_stems)
     st.finalized_at = None

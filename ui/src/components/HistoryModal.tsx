@@ -38,8 +38,10 @@ function buildPipelineGraph(
     nodeById.set(n.id, n);
   };
 
-  const labelOf = (sid: string) => stemMeta[sid]?.label || sid;
-  const colorOf = (sid: string) => stemMeta[sid]?.color || "#64748b";
+  const labelOf = (sid: string) =>
+    proj.stem_labels?.[sid] || proj.custom_stems?.[sid]?.label || stemMeta[sid]?.label || sid;
+  const colorOf = (sid: string) =>
+    proj.custom_stems?.[sid]?.color || stemMeta[sid]?.color || "#64748b";
 
   const activeMap = new Map(proj.active_stems.map((s) => [s.id, s]));
   const suppMap = new Map((proj.suppressed_stems || []).map((s) => [s.id, s]));
@@ -295,9 +297,33 @@ function buildPipelineGraph(
     edges.push({ id: `e_orig_${rid}`, from: "original", to: rid, color: "#475569" });
   }
 
-  // Overlay refinement edges: Bleed Extractions, Rescues, Merges, Region Patches
+  // Overlay refinement edges: Bleed Extractions, De-Reverbs, Rescues, Merges, Region Patches
   let hasRemovedSink = false;
   const maxColX = hasOther ? X_SUB2 : hasAccomp || hasVoc ? X_SUB1 : X_ROOT;
+
+  let nextSinkY = 24;
+  // Add custom stem lane nodes (carved from regions) in their own column
+  const customEntries = Object.values(proj.custom_stems || {});
+  if (customEntries.length > 0) {
+    const customX = maxColX + 190;
+    for (const cs of customEntries) {
+      if (!nodeById.has(cs.id)) {
+        const cInfo = stemNodeSub(cs.id);
+        addNode({
+          id: cs.id,
+          label: labelOf(cs.id),
+          sub: cInfo.kind === "stem" ? `${cInfo.sub} · Custom` : cInfo.sub,
+          color: cs.color,
+          x: customX,
+          y: nextSinkY,
+          w: NODE_W,
+          h: NODE_H,
+          kind: cInfo.kind,
+        });
+        nextSinkY += rowGap;
+      }
+    }
+  }
 
   for (const ex of proj.bleed_extracts || []) {
     if (!nodeById.has(ex.source_stem)) continue;
@@ -310,11 +336,12 @@ function buildPipelineGraph(
           sub: "Gated to residual",
           color: "#f59e0b",
           x: maxColX + 190,
-          y: 24,
+          y: nextSinkY,
           w: 138,
           h: 40,
           kind: "sink",
         });
+        nextSinkY += rowGap;
         hasRemovedSink = true;
       }
       toId = "__removed__";
@@ -341,11 +368,12 @@ function buildPipelineGraph(
           sub: "Gated to residual",
           color: "#f59e0b",
           x: maxColX + 190,
-          y: 24,
+          y: nextSinkY,
           w: 138,
           h: 40,
           kind: "sink",
         });
+        nextSinkY += rowGap;
         hasRemovedSink = true;
       }
       toId = "__removed__";
@@ -401,8 +429,10 @@ function buildPipelineGraph(
     });
   }
 
-  const totalW = (hasRemovedSink ? maxColX + 350 : maxColX + NODE_W + 44);
-  return { nodes, edges, width: totalW, height: totalH };
+  const finalH = Math.max(totalH, nextSinkY + 24);
+  const totalW =
+    hasRemovedSink || customEntries.length > 0 ? maxColX + 190 + NODE_W + 44 : maxColX + NODE_W + 44;
+  return { nodes, edges, width: totalW, height: finalH };
 }
 
 export function HistoryModal() {

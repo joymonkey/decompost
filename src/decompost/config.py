@@ -29,6 +29,17 @@ STEM_META: dict[str, dict] = {
     "other_pads": {"label": "Strings / Pads / FX", "role": "synth.pads_strings", "color": "#818cf8", "order": 46},
 }
 
+# Preset templates for user-created custom stems ("Carve Selection to New Stem Lane")
+CUSTOM_STEM_PRESETS: list[dict] = [
+    {"id": "organ", "label": "Organ", "role": "keys.organ", "color": "#06b6d4"},
+    {"id": "flute", "label": "Flute / Woodwind", "role": "winds.flute", "color": "#2dd4bf"},
+    {"id": "brass", "label": "Brass / Horns", "role": "winds.brass", "color": "#f59e0b"},
+    {"id": "strings", "label": "Strings", "role": "strings", "color": "#a78bfa"},
+    {"id": "synth_fx", "label": "Synth / Sound FX", "role": "fx", "color": "#ec4899"},
+    {"id": "percussion", "label": "Percussion", "role": "drums.percussion", "color": "#fb7185"},
+    {"id": "custom", "label": "Custom Stem", "role": "custom", "color": "#94a3b8"},
+]
+
 # Thresholds for auto-pruning empty/absent stems (e.g. silent Guitar stem on a synth-only song)
 SILENT_STEM_ABS_RMS_DB = -50.0
 SILENT_STEM_REL_RMS_DB = 36.0  # >36 dB quieter than loudest stem in the song

@@ -528,6 +528,28 @@ def _is_default_unmodified_root(wiener: WienerParams) -> bool:
     )
 
 
+def resolve_stem_meta(state: ProjectState, stem_id: str) -> dict:
+    """Resolve effective display metadata (label, role, color, order) for built-in or custom stems."""
+    custom_def = (state.custom_stems or {}).get(stem_id)
+    if custom_def is not None:
+        meta = {
+            "label": custom_def.label,
+            "role": custom_def.role,
+            "color": custom_def.color,
+            "order": custom_def.order,
+        }
+    else:
+        base = STEM_META.get(stem_id)
+        if base is not None:
+            meta = dict(base)
+        else:
+            meta = {"label": stem_id.title(), "role": stem_id, "color": "#38bdf8", "order": 99}
+    override_lbl = (state.stem_labels or {}).get(stem_id)
+    if override_lbl:
+        meta["label"] = override_lbl
+    return meta
+
+
 def _apply_dereverb_patches(
     project_dir: Path,
     stems: dict[str, np.ndarray],
@@ -614,47 +636,40 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
             for dp in stage_drs:
                 applied_dereverb_ids.add(dp.id)
 
-    # 2. Optional Accompaniment -> Guitar / Piano / Other sub-split
+    # 2. Topological pass expansion loop (supports arbitrary recursive depth)
+    applied_passes: set[str] = {"root_4s", "raw_import"}
+    while True:
+        progressed = False
+        for pstate in list(state.passes.values()):
+            if not pstate.enabled or pstate.pass_id in applied_passes:
+                continue
+            if pstate.parent_stem not in tree_audio:
+                continue
+            _run_stage_extracts(pstate.parent_stem)
+            parent_audio = tree_audio.pop(pstate.parent_stem)
+            stem_pass_map.pop(pstate.parent_stem, None)
+            raw_take = _load_raw_take(project_dir, pstate, n_samples)
+            sink = PASS_RESIDUAL_SINK.get(
+                pstate.pass_id, pstate.child_stems[-1] if pstate.child_stems else None
+            )
+            sub_audio = wiener_remask(parent_audio, raw_take, pstate.wiener, sink_stem=sink)
+            tree_audio.update(sub_audio)
+            for k in sub_audio:
+                stem_pass_map[k] = pstate.pass_id
+            applied_passes.add(pstate.pass_id)
+            progressed = True
+        if not progressed:
+            break
+
+    # Initialize user-created custom stem lanes before applying region patches
+    for cid in (state.custom_stems or {}):
+        if cid not in tree_audio:
+            tree_audio[cid] = np.zeros((2, n_samples), dtype=np.float32)
+            stem_pass_map[cid] = "custom"
+
     accomp_pass = state.passes.get("accomp_6s")
-    if accomp_pass and accomp_pass.enabled and "accompaniment" in tree_audio:
-        _run_stage_extracts("accompaniment")
-        parent_accomp = tree_audio.pop("accompaniment")
-        stem_pass_map.pop("accompaniment", None)
-        accomp_raw = _load_raw_take(project_dir, accomp_pass, n_samples)
-        sub_accomp = wiener_remask(
-            parent_accomp, accomp_raw, accomp_pass.wiener, sink_stem=PASS_RESIDUAL_SINK["accomp_6s"]
-        )
-        tree_audio.update(sub_accomp)
-        for k in sub_accomp:
-            stem_pass_map[k] = "accomp_6s"
-
-    # 3. Optional Vocals -> Lead / Backing sub-split
     voc_pass = state.passes.get("vocals_kara")
-    if voc_pass and voc_pass.enabled and "vocals" in tree_audio:
-        _run_stage_extracts("vocals")
-        parent_voc = tree_audio.pop("vocals")
-        stem_pass_map.pop("vocals", None)
-        voc_raw = _load_raw_take(project_dir, voc_pass, n_samples)
-        sub_voc = wiener_remask(
-            parent_voc, voc_raw, voc_pass.wiener, sink_stem=PASS_RESIDUAL_SINK["vocals_kara"]
-        )
-        tree_audio.update(sub_voc)
-        for k in sub_voc:
-            stem_pass_map[k] = "vocals_kara"
-
-    # 3b. Optional Other (Synth/Strings) -> Synth Lead/Plucks + Strings/Sustained Pads sub-split
     other_pass = state.passes.get("other_2s")
-    if other_pass and other_pass.enabled and "other" in tree_audio:
-        _run_stage_extracts("other")
-        parent_other = tree_audio.pop("other")
-        stem_pass_map.pop("other", None)
-        other_raw = _load_raw_take(project_dir, other_pass, n_samples)
-        sub_other = wiener_remask(
-            parent_other, other_raw, other_pass.wiener, sink_stem=PASS_RESIDUAL_SINK["other_2s"]
-        )
-        tree_audio.update(sub_other)
-        for k in sub_other:
-            stem_pass_map[k] = "other_2s"
 
     # 4. Apply non-destructive Region Reassignment, Guided Stem Rescue, remaining leaf Bleed Extractions & De-Reverb
     patched_audio = apply_region_patches(tree_audio, state.patches)
@@ -688,7 +703,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
         src_pass = stem_pass_map.pop(from_id)
         r_db, _ = compute_audio_metrics(arr)
         patched_audio[to_id] = patched_audio[to_id] + arr
-        meta = STEM_META.get(from_id, {"label": from_id.title(), "color": "#64748b"})
+        meta = resolve_stem_meta(state, from_id)
         suppressed.append(
             SuppressedStem(
                 id=from_id,
@@ -708,7 +723,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
             arr = patched_audio.pop(sid)
             src_pass = stem_pass_map.pop(sid)
             r_db, _ = compute_audio_metrics(arr)
-            meta = STEM_META.get(sid, {"label": sid.title(), "color": "#64748b"})
+            meta = resolve_stem_meta(state, sid)
             suppressed.append(
                 SuppressedStem(
                     id=sid,
@@ -724,6 +739,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
     pre_metrics = {sid: compute_audio_metrics(arr) for sid, arr in patched_audio.items()}
     loudest_rms = max((m[0] for m in pre_metrics.values()), default=-60.0)
     force_keep = set(state.force_show_stems or [])
+    force_keep.update((state.custom_stems or {}).keys())
     # Never auto-prune a stem that is referenced by an active user RegionPatch, RescuePatch, or merge target
     for rp in state.patches:
         force_keep.add(rp.from_stem)
@@ -752,7 +768,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
             arr = patched_audio.pop(sid)
             src_pass = stem_pass_map.pop(sid)
             r_db, _ = pre_metrics[sid]
-            meta = STEM_META.get(sid, {"label": sid.title(), "color": "#64748b"})
+            meta = resolve_stem_meta(state, sid)
             suppressed.append(
                 SuppressedStem(
                     id=sid,
@@ -777,7 +793,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
                     sink_target = max(pool, key=lambda r: pre_metrics[r][0])
                 patched_audio[sink_target] = patched_audio[sink_target] + arr
 
-    state.suppressed_stems = sorted(suppressed, key=lambda s: STEM_META.get(s.id, {}).get("order", 99))
+    state.suppressed_stems = sorted(suppressed, key=lambda s: resolve_stem_meta(state, s.id).get("order", 99))
 
     # 5. Write active WAV stems, compute RMS/Peak dB + Waveform/Spectrogram cache
     rendered_dir = project_dir / "rendered_stems"
@@ -787,7 +803,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
         if old_wav.stem not in patched_audio and old_wav.stem != "residual":
             old_wav.unlink(missing_ok=True)
 
-    ordered_ids = sorted(patched_audio.keys(), key=lambda s: STEM_META.get(s, {}).get("order", 99))
+    ordered_ids = sorted(patched_audio.keys(), key=lambda s: resolve_stem_meta(state, s).get("order", 99))
     visuals: dict[str, dict] = {"original": compute_lane_visual(orig)}
 
     sum_stems = np.zeros_like(orig)
@@ -798,7 +814,7 @@ def rebuild_rendered_stems(project_dir: Path, state: ProjectState) -> ProjectSta
         write_wav(rendered_dir / f"{sid}.wav", arr)
         rms_db, peak_db = compute_audio_metrics(arr)
         visuals[sid] = compute_lane_visual(arr)
-        meta = STEM_META.get(sid, {"label": sid.title(), "role": sid, "color": "#38bdf8"})
+        meta = resolve_stem_meta(state, sid)
         can_sub = (
             sid == "full_mix"
             or (sid == "accompaniment" and not (accomp_pass and accomp_pass.enabled))

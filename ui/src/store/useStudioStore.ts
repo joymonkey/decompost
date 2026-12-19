@@ -137,6 +137,13 @@ interface StudioStore {
   hideForcedStem: (stemId: string) => Promise<void>;
   mergeStem: (fromStem: string, toStem: string) => Promise<void>;
   applyRegionMove: (toStem: string, band: FreqBand) => Promise<void>;
+  carveSelectionToNewStem: (params: {
+    label: string;
+    role: string;
+    color: string;
+    band: FreqBand;
+  }) => Promise<void>;
+  renameStem: (stemId: string, label: string) => Promise<void>;
   removePatch: (patchId: string) => Promise<void>;
   applyRescue: (params: {
     donorStems: string[];
@@ -963,6 +970,54 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     } finally {
       set({ busyMessage: "" });
     }
+  },
+
+  carveSelectionToNewStem: async ({ label, role, color, band }) => {
+    const cur = get().current;
+    const sel = get().selection;
+    const clean = label.trim();
+    if (!cur || !sel || !clean) return;
+    set({ busyMessage: `Carving selection into new '${clean}' lane...` });
+    try {
+      const res = await fetch(
+        `/api/projects/${encodeURIComponent(cur.project.project_id)}/custom-stems/from-region`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            start_sec: sel.startSec,
+            end_sec: sel.endSec,
+            from_stem: sel.stemId,
+            label: clean,
+            role,
+            color,
+            band,
+            crossfade_ms: 15.0,
+          }),
+        }
+      );
+      if (!res.ok) throw new Error(await res.text());
+      set({ selection: null });
+      await applyUpdatedProjectPayload(await res.json(), set, get);
+    } finally {
+      set({ busyMessage: "" });
+    }
+  },
+
+  renameStem: async (stemId, label) => {
+    const cur = get().current;
+    const clean = label.trim();
+    if (!cur || !clean) return;
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(cur.project.project_id)}/stems/${encodeURIComponent(stemId)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ label: clean }),
+      }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    await applyUpdatedProjectPayload(await res.json(), set, get);
   },
 
   removePatch: async (patchId) => {

@@ -1,4 +1,4 @@
-export type PassId = "raw_import" | "root_4s" | "accomp_6s" | "vocals_kara" | "other_2s";
+export type PassId = string;
 export type FreqBand = "full" | "lows" | "mids" | "highs";
 export type RescueScope = "dropouts" | "whole_song" | "range";
 export type BleedType = "drums" | "bass" | "high_synth";
@@ -28,11 +28,28 @@ export interface ModuleInfo {
   description: string;
 }
 
+export interface CustomStemPreset {
+  id: string;
+  label: string;
+  role: string;
+  color: string;
+}
+
+export interface CustomStemDef {
+  id: string;
+  label: string;
+  role: string;
+  color: string;
+  order: number;
+  created_from?: string | null;
+}
+
 export interface MetaPayload {
   version: string;
   presets: SeparationPreset[];
   pass_models: Record<string, ModelOption[]>;
   dereverb_models?: ModelOption[];
+  custom_stem_presets?: CustomStemPreset[];
   stem_meta: Record<string, { label: string; role: string; color: string; order: number }>;
   modules: ModuleInfo[];
 }
@@ -219,6 +236,8 @@ export interface ProjectState {
   rescues?: RescuePatch[];
   bleed_extracts?: BleedExtractPatch[];
   dereverbs?: DereverbPatch[];
+  custom_stems?: Record<string, CustomStemDef>;
+  stem_labels?: Record<string, string>;
   merges?: Record<string, string>;
   hidden_stems?: string[];
   active_stems: StemTrack[];

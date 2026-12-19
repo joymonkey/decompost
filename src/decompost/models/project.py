@@ -7,7 +7,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-PassId = Literal["raw_import", "root_4s", "accomp_6s", "vocals_kara", "other_2s"]
+PassId = str
 FreqBand = Literal["full", "lows", "mids", "highs"]
 RescueScope = Literal["dropouts", "whole_song", "range"]
 BleedType = Literal["drums", "bass", "high_synth"]
@@ -81,6 +81,15 @@ class DereverbPatch(BaseModel):
     label: str = ""
 
 
+class CustomStemDef(BaseModel):
+    id: str
+    label: str
+    role: str = "custom"
+    color: str = "#2dd4bf"
+    order: int = 60
+    created_from: str | None = None
+
+
 class RhythmInfo(BaseModel):
     raw_bpm: float = 120.0
     bpm_multiplier: float = 1.0
@@ -123,6 +132,8 @@ class EditSnapshot(BaseModel):
     rescues: list[RescuePatch] = Field(default_factory=list)
     bleed_extracts: list[BleedExtractPatch] = Field(default_factory=list)
     dereverbs: list[DereverbPatch] = Field(default_factory=list)
+    custom_stems: dict[str, CustomStemDef] = Field(default_factory=dict)
+    stem_labels: dict[str, str] = Field(default_factory=dict)
     merges: dict[str, str] = Field(default_factory=dict)
     hidden_stems: list[str] = Field(default_factory=list)
 
@@ -143,6 +154,8 @@ class ProjectState(BaseModel):
     rescues: list[RescuePatch] = Field(default_factory=list)
     bleed_extracts: list[BleedExtractPatch] = Field(default_factory=list)
     dereverbs: list[DereverbPatch] = Field(default_factory=list)
+    custom_stems: dict[str, CustomStemDef] = Field(default_factory=dict)
+    stem_labels: dict[str, str] = Field(default_factory=dict)
     merges: dict[str, str] = Field(default_factory=dict)
     hidden_stems: list[str] = Field(default_factory=list)
     active_stems: list[StemTrack] = Field(default_factory=list)
@@ -160,6 +173,8 @@ class ProjectState(BaseModel):
             rescues=json.loads(json.dumps([r.model_dump() for r in self.rescues])),
             bleed_extracts=json.loads(json.dumps([b.model_dump() for b in self.bleed_extracts])),
             dereverbs=json.loads(json.dumps([d.model_dump() for d in self.dereverbs])),
+            custom_stems=json.loads(json.dumps({k: v.model_dump() for k, v in self.custom_stems.items()})),
+            stem_labels=dict(self.stem_labels),
             merges=dict(self.merges),
             hidden_stems=list(self.hidden_stems),
         )

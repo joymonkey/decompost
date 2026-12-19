@@ -1,6 +1,7 @@
 """Stem refinement endpoints: Wiener re-masking, A/B model takes, on-demand sub-splits, and RegionPatches."""
 from __future__ import annotations
 
+import re
 import uuid
 
 from fastapi import APIRouter, Body, HTTPException
@@ -12,6 +13,7 @@ from ..engine.rescue import scan_rescue_candidates
 from ..engine.separator import (
     load_stereo_44k,
     rebuild_rendered_stems,
+    resolve_stem_meta,
     run_alternate_take,
     run_dereverb_stem,
     run_on_demand_subsplit,
@@ -20,6 +22,7 @@ from ..models.jobs import JOBS
 from ..models.project import (
     BleedExtractPatch,
     BleedType,
+    CustomStemDef,
     FreqBand,
     PassId,
     ProjectState,
@@ -485,6 +488,89 @@ def remove_region_patch(project_id: str, patch_id: str):
         raise HTTPException(404, f"Patch '{patch_id}' not found")
     st.push_undo("Remove region patch")
     st.patches = [p for p in st.patches if p.id != patch_id]
+    st = rebuild_rendered_stems(pdir, st)
+    return build_project_payload(pdir, st)
+
+
+class CarveNewStemRequest(BaseModel):
+    start_sec: float
+    end_sec: float
+    from_stem: str
+    label: str
+    role: str = "custom"
+    color: str = "#2dd4bf"
+    band: FreqBand = "full"
+    crossfade_ms: float = 15.0
+
+
+@router.post("/custom-stems/from-region")
+def carve_selection_to_new_stem(project_id: str, req: CarveNewStemRequest):
+    """Create a new custom stem lane and carve the selected time/band slice into it losslessly."""
+    pdir = get_project_dir(project_id)
+    st = ProjectState.load(pdir)
+    active_ids = {t.id for t in st.active_stems}
+    if req.from_stem not in active_ids:
+        raise HTTPException(400, f"Source stem '{req.from_stem}' is not active")
+    if req.end_sec <= req.start_sec + 0.02:
+        raise HTTPException(400, "Selected time region is too short")
+    clean_label = req.label.strip()
+    if not clean_label:
+        raise HTTPException(400, "Custom stem label cannot be empty")
+
+    slug = re.sub(r"[^a-z0-9]+", "_", clean_label.lower()).strip("_")[:18] or "stem"
+    new_id = f"custom_{slug}_{uuid.uuid4().hex[:4]}"
+    from_lbl = resolve_stem_meta(st, req.from_stem)["label"]
+
+    st.push_undo(f"Carve {req.start_sec:.1f}s-{req.end_sec:.1f}s ({from_lbl} -> New '{clean_label}')")
+    next_order = 60 + len(st.custom_stems)
+    st.custom_stems[new_id] = CustomStemDef(
+        id=new_id,
+        label=clean_label,
+        role=req.role or "custom",
+        color=req.color or "#2dd4bf",
+        order=next_order,
+        created_from=req.from_stem,
+    )
+    st.patches.append(
+        RegionPatch(
+            id=uuid.uuid4().hex[:10],
+            start_sec=round(req.start_sec, 4),
+            end_sec=round(req.end_sec, 4),
+            from_stem=req.from_stem,
+            to_stem=new_id,
+            band=req.band,
+            crossfade_ms=req.crossfade_ms,
+            label=f"{from_lbl} -> {clean_label} ({req.band})",
+        )
+    )
+    st = rebuild_rendered_stems(pdir, st)
+    return build_project_payload(pdir, st)
+
+
+class RenameStemRequest(BaseModel):
+    label: str
+
+
+@router.patch("/stems/{stem_id}")
+def rename_stem(project_id: str, stem_id: str, req: RenameStemRequest):
+    """Rename any active built-in or custom stem lane (non-destructive & undoable)."""
+    pdir = get_project_dir(project_id)
+    st = ProjectState.load(pdir)
+    active_ids = {t.id for t in st.active_stems}
+    if stem_id not in active_ids:
+        raise HTTPException(404, f"Active stem '{stem_id}' not found")
+    clean_label = req.label.strip()
+    if not clean_label:
+        raise HTTPException(400, "Stem label cannot be empty")
+
+    old_lbl = resolve_stem_meta(st, stem_id)["label"]
+    if old_lbl == clean_label:
+        return build_project_payload(pdir, st)
+
+    st.push_undo(f"Rename {old_lbl} to {clean_label}")
+    st.stem_labels[stem_id] = clean_label
+    if stem_id in st.custom_stems:
+        st.custom_stems[stem_id].label = clean_label
     st = rebuild_rendered_stems(pdir, st)
     return build_project_payload(pdir, st)
 

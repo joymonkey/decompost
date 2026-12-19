@@ -1,5 +1,5 @@
 import { Activity, GitBranch, LifeBuoy, Search, Sliders, Trash2, Waves } from "lucide-react";
-import React, { useEffect, useMemo, useRef, useSyncExternalStore } from "react";
+import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { audioEngine } from "../audio/MultiTrackEngine";
 import { useStudioStore } from "../store/useStudioStore";
 import { BarGrid, LaneVisual, PassState, RegionPatch, StemTrack } from "../types";
@@ -85,7 +85,25 @@ export function StemLane({
   const switchTake = useStudioStore((s) => s.switchTake);
   const hideForcedStem = useStudioStore((s) => s.hideForcedStem);
   const mergeStem = useStudioStore((s) => s.mergeStem);
+  const renameStem = useStudioStore((s) => s.renameStem);
   const allActiveStems = useStudioStore((s) => s.current?.project.active_stems || []);
+
+  const [editingLabel, setEditingLabel] = useState(false);
+  const [labelDraft, setLabelDraft] = useState(track.label);
+
+  useEffect(() => {
+    setLabelDraft(track.label);
+  }, [track.label]);
+
+  const commitRename = () => {
+    setEditingLabel(false);
+    const trimmed = labelDraft.trim();
+    if (trimmed && trimmed !== track.label) {
+      void renameStem(track.id, trimmed);
+    } else {
+      setLabelDraft(track.label);
+    }
+  };
 
   const isSolo = soloStemId === track.id;
   const isDimmed = mixCfg.muted || (soloStemId !== null && !isSolo);
@@ -349,7 +367,43 @@ export function StemLane({
         <div className="stem-top-line">
           <div className="stem-name-wrap">
             <span className="stem-dot" style={{ backgroundColor: track.color }} />
-            <span className="stem-title">{track.label}</span>
+            {editingLabel ? (
+              <input
+                type="text"
+                autoFocus
+                value={labelDraft}
+                onChange={(e) => setLabelDraft(e.target.value)}
+                onBlur={commitRename}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") commitRename();
+                  else if (e.key === "Escape") {
+                    setLabelDraft(track.label);
+                    setEditingLabel(false);
+                  }
+                }}
+                style={{
+                  width: 120,
+                  background: "#0f172a",
+                  color: "#f8fafc",
+                  border: "1px solid #38bdf8",
+                  borderRadius: 4,
+                  padding: "1px 5px",
+                  fontSize: 12,
+                }}
+              />
+            ) : (
+              <span
+                className="stem-title"
+                onDoubleClick={() => {
+                  setLabelDraft(track.label);
+                  setEditingLabel(true);
+                }}
+                title="Double-click to rename stem"
+                style={{ cursor: "text" }}
+              >
+                {track.label}
+              </span>
+            )}
             {isFineTuning ? (
               <span className="tuning-pill" title="Affected by the open Fine-Tune drawer below">
                 REFINING
@@ -422,14 +476,16 @@ export function StemLane({
         <div className="stem-bottom-tools">
           {track.id !== "full_mix" && (
             <>
-              <button
-                className={`mini-tool-btn ${isFineTuning ? "active" : ""}`}
-                onClick={() => setFineTunePassId(isFineTuning ? null : track.source_pass)}
-                title="Open De-Bleed, Balance & Alternate AI Model Fine-Tuning"
-              >
-                <Sliders size={11} />
-                <span>Fine-Tune</span>
-              </button>
+              {passState !== undefined && (
+                <button
+                  className={`mini-tool-btn ${isFineTuning ? "active" : ""}`}
+                  onClick={() => setFineTunePassId(isFineTuning ? null : track.source_pass)}
+                  title="Open De-Bleed, Balance & Alternate AI Model Fine-Tuning"
+                >
+                  <Sliders size={11} />
+                  <span>Fine-Tune</span>
+                </button>
+              )}
 
               <button
                 className={`mini-tool-btn rescue-btn ${isRescueTarget ? "active-rescue" : ""}`}
