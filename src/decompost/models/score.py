@@ -6,10 +6,13 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-ScoreFormat = Literal["chords", "tab"]
+ScoreFormat = Literal["chords", "tab", "drums"]
 ChordDetail = Literal["simple", "standard", "detailed"]
 TabMode = Literal["poly", "lead"]
 KeyMode = Literal["major", "minor"]
+DrumSensitivity = Literal["tight", "standard", "detailed"]
+DrumKitMode = Literal["full", "core"]
+DrumPiece = Literal["crash", "hihat", "ride", "tom_high", "snare", "tom_floor", "kick"]
 
 
 class NoteEvent(BaseModel):
@@ -19,11 +22,20 @@ class NoteEvent(BaseModel):
     amp: float    # 0..1
 
 
+class DrumHitEvent(BaseModel):
+    time_sec: float
+    piece: DrumPiece
+    velocity: float = Field(ge=0.0, le=1.0)
+    symbol: str = "o"  # "X" crash, "x" closed hh/ride, "o" hit / open hh, "O" accent, "g" ghost
+
+
 class ScoreSheetSettings(BaseModel):
     capo: int = Field(default=0, ge=0, le=7)
     chord_detail: ChordDetail = "standard"
     tuning: str = "guitar_std"
     tab_mode: TabMode = "poly"
+    drum_sensitivity: DrumSensitivity = "standard"
+    drum_kit_mode: DrumKitMode = "full"
     chord_overrides: dict[str, str] = Field(default_factory=dict)
     section_labels: dict[str, str] = Field(default_factory=dict)
 
@@ -71,6 +83,8 @@ class CreateSheetRequest(BaseModel):
     chord_detail: ChordDetail = "standard"
     tuning: str | None = None
     tab_mode: TabMode | None = None
+    drum_sensitivity: DrumSensitivity = "standard"
+    drum_kit_mode: DrumKitMode = "full"
 
 
 class UpdateSheetRequest(BaseModel):
@@ -79,6 +93,8 @@ class UpdateSheetRequest(BaseModel):
     chord_detail: ChordDetail | None = None
     tuning: str | None = None
     tab_mode: TabMode | None = None
+    drum_sensitivity: DrumSensitivity | None = None
+    drum_kit_mode: DrumKitMode | None = None
     chord_overrides: dict[str, str] | None = None
     section_labels: dict[str, str] | None = None
 

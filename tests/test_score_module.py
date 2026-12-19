@@ -254,3 +254,141 @@ def test_score_module_full_workflow(tmp_path: Path, monkeypatch):
     assert r_bass_pdf.content.startswith(b"%PDF-1.4")
     cd = r_bass_pdf.headers["content-disposition"]
     cd.encode("ascii")  # must be pure ASCII
+
+
+def test_drum_notation_workflow(tmp_path: Path, monkeypatch):
+    import decompost.engine.score.drums as drum_mod
+    from decompost.models.score import DrumHitEvent
+
+    monkeypatch.setenv("DECOMPOST_PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setattr(sep_mod, "MODEL_RUNNER_OVERRIDE", _fake_model_runner)
+
+    drum_calls: list[str] = []
+
+    def _fake_drum_detector(audio_path: Path, stem_role: str) -> list[DrumHitEvent]:
+        drum_calls.append(stem_role)
+        return [
+            DrumHitEvent(time_sec=0.0, piece="crash", velocity=0.92, symbol="X"),
+            DrumHitEvent(time_sec=0.0, piece="kick", velocity=0.90, symbol="o"),
+            DrumHitEvent(time_sec=0.25, piece="hihat", velocity=0.65, symbol="x"),
+            DrumHitEvent(time_sec=0.50, piece="snare", velocity=0.88, symbol="O"),
+            DrumHitEvent(time_sec=0.625, piece="snare", velocity=0.22, symbol="g"),  # ghost note
+            DrumHitEvent(time_sec=0.75, piece="hihat", velocity=0.60, symbol="o"),  # open hh
+            DrumHitEvent(time_sec=1.00, piece="kick", velocity=0.85, symbol="o"),
+            DrumHitEvent(time_sec=1.25, piece="tom_high", velocity=0.70, symbol="o"),
+            DrumHitEvent(time_sec=1.50, piece="ride", velocity=0.55, symbol="x"),
+        ]
+
+    monkeypatch.setattr(drum_mod, "DRUM_TRANSCRIBER_OVERRIDE", _fake_drum_detector)
+
+    client = TestClient(create_app())
+    pid = _setup_finalized_project(client, title="Drum Test Track")
+    assert client.post(f"/api/projects/{pid}/finalize").status_code == 200
+
+    ws = client.get(f"/api/projects/{pid}/score").json()
+    fmt_status = {f["id"]: f["status"] for f in ws["formats"]}
+    assert fmt_status["drums"] == "active"
+
+    opts = {s["id"]: s for s in ws["stem_options"]}
+    assert opts["drums"]["default_format"] == "drums"
+    assert "drums" in opts["drums"]["recommended_formats"]
+
+    # Create drum sheet
+    r_cr = client.post(
+        f"/api/projects/{pid}/score/sheets",
+        json={"stem_id": "drums", "format": "drums", "drum_sensitivity": "detailed", "drum_kit_mode": "full"},
+    )
+    assert r_cr.status_code == 200, r_cr.text
+    sh_id = r_cr.json()["sheet_id"]
+    _wait_job(client, r_cr.json()["job_id"])
+    assert drum_calls == ["drums.full"]
+
+    detail = client.get(f"/api/projects/{pid}/score/sheets/{sh_id}").json()
+    assert detail["drums"] is not None
+    full_hits = detail["drums"]["hit_count"]
+    assert full_hits == 9
+    assert "tom_high" in detail["drums"]["active_pieces"]
+    assert "ride" in detail["drums"]["active_pieces"]
+
+    # Change sensitivity & kit mode synchronously — MUST reuse cached hits
+    r_upd = client.patch(
+        f"/api/projects/{pid}/score/sheets/{sh_id}",
+        json={"drum_sensitivity": "tight", "drum_kit_mode": "core"},
+    )
+    assert r_upd.status_code == 200, r_upd.text
+    assert "job_id" not in r_upd.json()
+    assert drum_calls == ["drums.full"]  # cache hit!
+    upd_drums = r_upd.json()["drums"]
+    assert upd_drums["hit_count"] < full_hits  # ghost note & tom filtered out
+    assert set(upd_drums["active_pieces"]).issubset({"crash", "hihat", "snare", "kick"})
+
+    # Verify all 5 drum exports
+    r_txt = client.get(f"/api/projects/{pid}/score/sheets/{sh_id}/export/drums.txt")
+    assert r_txt.status_code == 200
+    assert r_txt.text.startswith("Drum Test Track")
+    assert "BD|" in r_txt.text and "SD|" in r_txt.text and "HH|" in r_txt.text
+
+    for pdf_fmt in ("drums_tab.pdf", "drums_staff.pdf", "drums_both.pdf"):
+        r_pdf = client.get(f"/api/projects/{pid}/score/sheets/{sh_id}/export/{pdf_fmt}")
+        assert r_pdf.status_code == 200, pdf_fmt
+        assert r_pdf.content.startswith(b"%PDF-1.4"), pdf_fmt
+
+    r_xml = client.get(f"/api/projects/{pid}/score/sheets/{sh_id}/export/drums.musicxml")
+    assert r_xml.status_code == 200
+    root = ET.fromstring(r_xml.text)
+    assert root.tag == "score-partwise"
+    assert root.attrib.get("version") == "4.0"
+    assert root.find("./work/work-title").text == "Drum Test Track"
+    assert root.find(".//clef/sign").text == "percussion"
+    assert root.find(".//unpitched") is not None
+
+
+def test_real_drum_hit_detector_on_synthetic_kit(tmp_path: Path):
+    import numpy as np
+    import soundfile as sf
+    from decompost.config import SR
+    from decompost.engine.score.drums import detect_drum_hits
+
+    dur = 2.0
+    n = int(dur * SR)
+    rng = np.random.default_rng(42)
+    y = np.zeros(n, dtype=np.float32)
+
+    def add_kick(t0: float):
+        i0 = int(t0 * SR)
+        m = int(0.18 * SR)
+        tt = np.arange(m, dtype=np.float32) / SR
+        sig = np.sin(2 * np.pi * (55 + 90 * np.exp(-tt * 28)) * tt) * np.exp(-tt * 14)
+        y[i0:i0 + m] += 0.9 * sig[:max(0, n - i0)]
+
+    def add_snare(t0: float):
+        i0 = int(t0 * SR)
+        m = int(0.14 * SR)
+        tt = np.arange(m, dtype=np.float32) / SR
+        body = np.sin(2 * np.pi * 200 * tt) * np.exp(-tt * 24)
+        noise = rng.standard_normal(m).astype(np.float32) * np.exp(-tt * 20)
+        y[i0:i0 + m] += 0.65 * (0.5 * body + 0.5 * noise)[:max(0, n - i0)]
+
+    def add_hihat(t0: float):
+        i0 = int(t0 * SR)
+        m = int(0.05 * SR)
+        tt = np.arange(m, dtype=np.float32) / SR
+        raw = rng.standard_normal(m).astype(np.float32)
+        # simple high-pass via first difference
+        hp = np.diff(raw, prepend=0.0)
+        y[i0:i0 + m] += 0.4 * hp * np.exp(-tt * 65)[:max(0, n - i0)]
+
+    add_kick(0.1)
+    add_hihat(0.35)
+    add_snare(0.6)
+    add_hihat(0.85)
+    add_kick(1.1)
+    add_snare(1.6)
+
+    p = tmp_path / "drums.flac"
+    sf.write(str(p), np.stack([y, y], axis=1), SR, format="FLAC")
+    hits = detect_drum_hits(p)
+    pieces = {h.piece for h in hits}
+    assert "kick" in pieces
+    assert "snare" in pieces
+    assert "hihat" in pieces

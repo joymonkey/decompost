@@ -3,6 +3,8 @@ import { audioEngine, TrackMixSettings } from "../audio/MultiTrackEngine";
 import {
   BleedType,
   ChordDetail,
+  DrumKitMode,
+  DrumSensitivity,
   FreqBand,
   JobState,
   KeyMode,
@@ -156,6 +158,8 @@ interface StudioStore {
     chord_detail?: ChordDetail;
     tuning?: string;
     tab_mode?: TabMode;
+    drum_sensitivity?: DrumSensitivity;
+    drum_kit_mode?: DrumKitMode;
   }) => Promise<void>;
   selectScoreSheet: (sheetId: string) => Promise<void>;
   updateScoreSheet: (
@@ -166,6 +170,8 @@ interface StudioStore {
       chord_detail?: ChordDetail;
       tuning?: string;
       tab_mode?: TabMode;
+      drum_sensitivity?: DrumSensitivity;
+      drum_kit_mode?: DrumKitMode;
       chord_overrides?: Record<string, string>;
       section_labels?: Record<string, string>;
     }

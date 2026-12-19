@@ -572,3 +572,228 @@ def render_tab_pdf(tab: TabData, include_notation: bool = False, use_flats: bool
 
     doc.add_footers(f"DECOMPOST Studio  |  {tab.title[:48]} ({tab.tuning_label})")
     return doc.build_bytes()
+
+
+# --------------------------------------------------------------------------- 4. Drum Notation PDF (5-Line Staff & Drum TAB)
+
+def _draw_drum_x_notehead(doc: _PDFDoc, cx: float, cy: float, r: float = 2.4, color=(0.10, 0.13, 0.19), circled: bool = False) -> None:
+    doc.line(cx - r, cy - r, cx + r, cy + r, color=color, lw=0.95)
+    doc.line(cx - r, cy + r, cx + r, cy - r, color=color, lw=0.95)
+    if circled:
+        doc.circle(cx, cy, r + 1.4, fill=None, stroke=color, lw=0.7)
+
+
+def _draw_drum_groove_widget(doc: _PDFDoc, x: float, y: float, w: float, sheet) -> float:
+    from .drums import DRUM_KIT_META
+
+    pieces = sheet.active_pieces[:5]
+    row_h = 9.5
+    h = 26.0 + len(pieces) * row_h + 6.0
+    doc.rect(x, y, w, h, fill=(0.95, 0.97, 0.99), stroke=(0.76, 0.83, 0.90), lw=0.8)
+    doc.text(x + 10, y + 13, "PRIMARY 1-BAR GROOVE PATTERN", font="F2", size=8.2, color=(0.04, 0.42, 0.68))
+    doc.text(x + w - 10, y + 13, f"Feel: {sheet.primary_feel}", font="F3", size=8.0, color=(0.30, 0.36, 0.44), align="right")
+
+    counts = list("1e&a2e&a3e&a4e&a")
+    gx0 = x + 32.0
+    slot_w = min(22.0, (w - 170.0) / 16.0)
+    for i, c in enumerate(counts):
+        doc.text(gx0 + (i + 0.5) * slot_w, y + 23, c, font="F2" if i % 4 == 0 else "F1", size=6.8,
+                 color=(0.15, 0.20, 0.28) if i % 4 == 0 else (0.48, 0.54, 0.62), align="center")
+
+    for r_i, p in enumerate(pieces):
+        ry = y + 32.0 + r_i * row_h
+        code = DRUM_KIT_META[p]["code"]
+        doc.text(x + 12, ry, code, font="F5", size=7.2, color=(0.15, 0.20, 0.28))
+        row_vals = sheet.primary_groove.get(p, ["-"] * 16)
+        for i in range(16):
+            sym = row_vals[i]
+            cx = gx0 + (i + 0.5) * slot_w
+            col = (0.04, 0.42, 0.68) if sym in ("X", "O") else ((0.10, 0.14, 0.22) if sym != "-" else (0.72, 0.76, 0.82))
+            doc.text(cx, ry, sym, font="F5", size=7.2, color=col, align="center")
+
+    lx = gx0 + 16 * slot_w + 16.0
+    doc.line(lx - 8, y + 20, lx - 8, y + h - 6, color=(0.82, 0.86, 0.90), lw=0.6)
+    doc.text(lx, y + 31, "X = Crash   x = Closed HH/Ride", font="F1", size=6.9, color=(0.25, 0.30, 0.38))
+    doc.text(lx, y + 41, "o = Hit / Open HH   O = Accent", font="F1", size=6.9, color=(0.25, 0.30, 0.38))
+    doc.text(lx, y + 51, "g = Ghost snare   - = Rest", font="F1", size=6.9, color=(0.25, 0.30, 0.38))
+    return h
+
+
+def _draw_drum_system(
+    doc: _PDFDoc,
+    x: float,
+    y_top: float,
+    w: float,
+    sheet,
+    bar_slice,
+    include_staff: bool = True,
+    include_tab: bool = True,
+) -> float:
+    from .drums import DRUM_KIT_META
+
+    ink = (0.10, 0.13, 0.19)
+    staff_col = (0.42, 0.48, 0.56)
+    accent = (0.04, 0.42, 0.68)
+    label_w = 24.0
+    body_x = x + label_w
+    body_w = w - label_w
+    bar_w = body_w / max(1, len(bar_slice))
+
+    y = y_top
+    for ci, b in enumerate(bar_slice):
+        bx = body_x + ci * bar_w
+        doc.text(bx + 2, y + 8, f"B{b.bar_idx + 1}", font="F2", size=6.8, color=(0.45, 0.50, 0.58))
+    y += 12.0
+
+    if include_staff:
+        line_gap = 5.6
+        staff_h = 4 * line_gap
+        ny_top = y + 10.0
+        ny_bot = ny_top + staff_h
+
+        for i in range(5):
+            ly = ny_top + i * line_gap
+            doc.line(x, ly, x + w, ly, color=staff_col, lw=0.55)
+        # Percussion clef (two vertical bars)
+        doc.rect(x + 7.0, ny_top + line_gap, 2.2, 2.0 * line_gap, fill=ink)
+        doc.rect(x + 11.4, ny_top + line_gap, 2.2, 2.0 * line_gap, fill=ink)
+
+        for ci, b in enumerate(bar_slice):
+            bx = body_x + ci * bar_w
+            doc.line(bx, ny_top, bx, ny_bot, color=ink, lw=0.7)
+            hands_by_step: dict[int, list] = {}
+            feet_by_step: dict[int, list] = {}
+            for h in b.hits:
+                m = DRUM_KIT_META[h.piece]
+                if m["voice"] == "feet":
+                    feet_by_step.setdefault(h.step, []).append(h)
+                else:
+                    hands_by_step.setdefault(h.step, []).append(h)
+
+            for st, hs in hands_by_step.items():
+                nx = bx + 7.0 + (st / 16.0) * (bar_w - 13.0)
+                ys = []
+                for h in hs:
+                    m = DRUM_KIT_META[h.piece]
+                    pos = int(m["staff_pos"])
+                    py = ny_bot - pos * (line_gap * 0.5)
+                    ys.append(py)
+                    if pos > 8:
+                        doc.line(nx - 4.2, ny_top - line_gap, nx + 4.2, ny_top - line_gap, color=staff_col, lw=0.5)
+                    if m["notehead"] == "x_circle":
+                        _draw_drum_x_notehead(doc, nx, py, r=2.3, color=ink, circled=True)
+                    elif m["notehead"] == "x":
+                        _draw_drum_x_notehead(doc, nx, py, r=2.2, color=ink, circled=False)
+                        if h.piece == "hihat" and h.symbol == "o":
+                            doc.circle(nx, py - 5.2, 1.8, fill=None, stroke=accent, lw=0.65)
+                    else:
+                        doc.ellipse(nx, py, 2.5, 1.9, fill=ink, stroke=ink, lw=0.6)
+                        if h.symbol == "g":
+                            doc.text(nx - 5.2, py + 2.0, "(", font="F1", size=6.8, color=(0.35, 0.40, 0.48))
+                            doc.text(nx + 3.2, py + 2.0, ")", font="F1", size=6.8, color=(0.35, 0.40, 0.48))
+                    if h.symbol == "O":
+                        doc.text(nx, min(ys) - 4.5, ">", font="F2", size=7.2, color=accent, align="center")
+                if ys:
+                    doc.line(nx + 2.4, max(ys), nx + 2.4, min(ys) - 12.0, color=ink, lw=0.6)
+
+            for st, fs in feet_by_step.items():
+                nx = bx + 7.0 + (st / 16.0) * (bar_w - 13.0)
+                for h in fs:
+                    pos = int(DRUM_KIT_META[h.piece]["staff_pos"])
+                    py = ny_bot - pos * (line_gap * 0.5)
+                    doc.ellipse(nx, py, 2.5, 1.9, fill=ink, stroke=ink, lw=0.6)
+                    doc.line(nx - 2.4, py, nx - 2.4, py + 11.5, color=ink, lw=0.6)
+
+        doc.line(x + w, ny_top, x + w, ny_bot, color=ink, lw=0.9)
+        y = ny_bot + 16.0
+
+    if include_tab:
+        pieces = sheet.active_pieces
+        row_gap = 8.4
+        tab_h = (len(pieces) - 1) * row_gap
+        ty_top = y + 4.0
+        ty_bot = ty_top + tab_h
+
+        for r_i, p in enumerate(pieces):
+            sy = ty_top + r_i * row_gap
+            doc.line(x, sy, x + w, sy, color=(0.68, 0.73, 0.80), lw=0.45)
+            doc.text(x + 2, sy + 2.5, DRUM_KIT_META[p]["code"], font="F5", size=7.0, color=ink)
+
+        counts = list("1e&a2e&a3e&a4e&a")
+        for ci, b in enumerate(bar_slice):
+            bx = body_x + ci * bar_w
+            doc.line(bx, ty_top, bx, ty_bot, color=ink, lw=0.7)
+            for i, c in enumerate(counts):
+                cx = bx + 6.0 + (i / 16.0) * (bar_w - 10.0)
+                doc.text(cx, ty_top - 4.0, c, font="F2" if i % 4 == 0 else "F1", size=5.2,
+                         color=(0.32, 0.38, 0.46) if i % 4 == 0 else (0.58, 0.64, 0.70), align="center")
+            for h in b.hits:
+                if h.piece not in pieces:
+                    continue
+                r_i = pieces.index(h.piece)
+                nx = bx + 6.0 + (h.step / 16.0) * (bar_w - 10.0)
+                sy = ty_top + r_i * row_gap
+                doc.rect(nx - 3.2, sy - 3.2, 6.4, 6.4, fill=(1.0, 1.0, 1.0))
+                col = accent if h.symbol in ("X", "O") else ink
+                doc.text(nx, sy + 2.4, h.symbol, font="F5", size=6.8, color=col, align="center")
+
+        doc.line(x + w, ty_top, x + w, ty_bot, color=ink, lw=0.9)
+        y = ty_bot + 14.0
+
+    return y - y_top
+
+
+def render_drum_pdf(sheet, include_staff: bool = True, include_tab: bool = True) -> bytes:
+    """Render Drum Notation PDF: 5-Line Percussion Staff, Drum TAB, or both synchronized."""
+    doc = _PDFDoc()
+    M, W, BOTTOM = 40.0, doc.PAGE_W - 80.0, doc.PAGE_H - 44.0
+    muted = (0.42, 0.48, 0.56)
+
+    if include_staff and include_tab:
+        kind_title = "Drum Notation (5-Line Staff & Drum TAB)"
+    elif include_staff:
+        kind_title = "5-Line Drum Staff (Percussion Clef)"
+    else:
+        kind_title = "Drum Kit TAB"
+
+    y = 34.0
+    doc.rect(M, y, W, 62.0, fill=(0.09, 0.14, 0.22))
+    doc.text(M + 14, y + 23, sheet.title[:56], font="F2", size=17.0, color=(1.0, 1.0, 1.0))
+    doc.text(M + 14, y + 39, f"{kind_title}  |  Stem: {sheet.stem_label}", font="F1", size=9.0, color=(0.72, 0.86, 0.98))
+    doc.text(
+        M + 14,
+        y + 53,
+        f"Tempo: {sheet.bpm:.1f} BPM   |   Time: {sheet.time_sig}   |   {sheet.total_bars} bars ({sheet.hit_count} hits)   |   Sensitivity: {sheet.sensitivity}   |   Kit: {sheet.kit_mode}",
+        font="F2",
+        size=8.0,
+        color=(0.90, 0.94, 0.98),
+    )
+    y += 72.0
+
+    y += _draw_drum_groove_widget(doc, M, y, W, sheet) + 14.0
+
+    bars_per_sys = 4
+    est_sys_h = (56.0 if include_staff else 0.0) + (24.0 + len(sheet.active_pieces) * 8.4 if include_tab else 0.0) + 18.0
+
+    for start_b in range(0, sheet.total_bars, bars_per_sys):
+        chunk = sheet.bars[start_b:start_b + bars_per_sys]
+        if all(not b.hits for b in chunk):
+            if y + 18.0 > BOTTOM:
+                doc.new_page()
+                y = 42.0
+            doc.rect(M, y, W, 16.0, fill=(0.96, 0.97, 0.98), stroke=(0.86, 0.89, 0.92), lw=0.5)
+            doc.text(M + 8, y + 11, f"Bars {start_b + 1}-{start_b + len(chunk)}:  Rest / Tacet", font="F3", size=8.0, color=muted)
+            y += 22.0
+            continue
+
+        if y + est_sys_h > BOTTOM:
+            doc.new_page()
+            y = 42.0
+            doc.text(M, y, f"{sheet.title[:50]} -- {kind_title} (continued)", font="F3", size=8.5, color=muted)
+            doc.line(M, y + 5, M + W, y + 5, color=(0.82, 0.85, 0.90), lw=0.6)
+            y += 16.0
+
+        y += _draw_drum_system(doc, M, y, W, sheet, chunk, include_staff=include_staff, include_tab=include_tab)
+
+    doc.add_footers(f"DECOMPOST Studio  |  {sheet.title[:48]} ({sheet.stem_label})")
+    return doc.build_bytes()

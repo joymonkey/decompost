@@ -3,6 +3,7 @@ import { useEffect } from "react";
 import { useStudioStore } from "../../store/useStudioStore";
 import { KeyMode } from "../../types";
 import { ChordSheetView } from "./ChordSheetView";
+import { DrumSheetView } from "./DrumSheetView";
 import { ImportStemModal } from "./ImportStemModal";
 import { TabSheetView } from "./TabSheetView";
 
@@ -143,7 +144,9 @@ export function ScoreWorkspace() {
                   <div className="score-sheet-item-info">
                     <div className="score-sheet-item-title">{sh.title}</div>
                     <div className="score-sheet-item-meta">
-                      <span className="score-fmt-pill">{sh.format === "chords" ? "Chords" : "TAB"}</span>
+                      <span className="score-fmt-pill">
+                        {sh.format === "chords" ? "Chords" : sh.format === "drums" ? "Drums" : "TAB"}
+                      </span>
                       <span>{sh.stem_label}</span>
                     </div>
                   </div>
@@ -239,6 +242,12 @@ export function ScoreWorkspace() {
                 projectId={current.project.project_id}
                 meta={activeSheet.meta}
                 tab={activeSheet.tab}
+              />
+            ) : activeSheet.meta.format === "drums" && activeSheet.drums ? (
+              <DrumSheetView
+                projectId={current.project.project_id}
+                meta={activeSheet.meta}
+                drums={activeSheet.drums}
               />
             ) : (
               <div className="score-empty-main">

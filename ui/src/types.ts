@@ -274,11 +274,13 @@ export interface RegionSelection {
 // Module 2: Score, Tab & Lyrics Types
 // ---------------------------------------------------------------------------
 
-export type ScoreFormat = "chords" | "tab";
+export type ScoreFormat = "chords" | "tab" | "drums";
 export type ChordDetail = "simple" | "standard" | "detailed";
 export type TabMode = "poly" | "lead";
 export type KeyMode = "major" | "minor";
 export type ScoreAuditionMode = "stem" | "mix";
+export type DrumSensitivity = "tight" | "standard" | "detailed";
+export type DrumKitMode = "full" | "core";
 
 export interface ScoreFormatCatalogItem {
   id: string;
@@ -305,6 +307,8 @@ export interface ScoreSheetSettings {
   chord_detail: ChordDetail;
   tuning: string;
   tab_mode: TabMode;
+  drum_sensitivity?: DrumSensitivity;
+  drum_kit_mode?: DrumKitMode;
   chord_overrides: Record<string, string>;
   section_labels: Record<string, string>;
 }
@@ -353,6 +357,8 @@ export interface ScoreWorkspacePayload {
   tunings: ScoreTuningOption[];
   chord_details: { id: ChordDetail; label: string }[];
   tab_modes: { id: TabMode; label: string }[];
+  drum_sensitivities?: { id: DrumSensitivity; label: string }[];
+  drum_kit_modes?: { id: DrumKitMode; label: string }[];
   note_names: string[];
 }
 
@@ -438,9 +444,53 @@ export interface TabPayload {
   bars: TabBarInfo[];
 }
 
+export interface DrumPieceMeta {
+  id: string;
+  code: string;
+  label: string;
+  staff_pos: number;
+  notehead: "x" | "x_circle" | "normal";
+  voice: "hands" | "feet";
+}
+
+export interface DrumHitInfo {
+  step: number;
+  piece: string;
+  symbol: string;
+  velocity: number;
+  midi: number;
+}
+
+export interface DrumBarInfo {
+  bar_idx: number;
+  start_sec: number;
+  end_sec: number;
+  hits: DrumHitInfo[];
+}
+
+export interface DrumSheetPayload {
+  title: string;
+  project_id: string;
+  stem_id: string;
+  stem_label: string;
+  bpm: number;
+  time_sig: string;
+  duration: number;
+  total_bars: number;
+  hit_count: number;
+  sensitivity: DrumSensitivity;
+  kit_mode: DrumKitMode;
+  active_pieces: string[];
+  pieces_meta: DrumPieceMeta[];
+  primary_groove: Record<string, string[]>;
+  primary_feel: string;
+  bars: DrumBarInfo[];
+}
+
 export interface ScoreSheetDetailPayload {
   meta: ScoreSheetMeta;
   chords: ChordSheetPayload | null;
   tab: TabPayload | null;
+  drums?: DrumSheetPayload | null;
   workspace?: ScoreWorkspacePayload;
 }

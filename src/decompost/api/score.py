@@ -75,7 +75,12 @@ def create_sheet(project_id: str, req: CreateSheetRequest):
     eff_mode = req.tab_mode or rec["default_tab_mode"]
     eff_capo = 0 if (req.format == "tab" and TUNINGS[eff_tuning]["instrument"] == "Bass") else req.capo
 
-    fmt_label = "Chords" if req.format == "chords" else ("Bass TAB" if TUNINGS[eff_tuning]["instrument"] == "Bass" else "TAB")
+    if req.format == "drums":
+        fmt_label = "Drums"
+    elif req.format == "chords":
+        fmt_label = "Chords"
+    else:
+        fmt_label = "Bass TAB" if TUNINGS[eff_tuning]["instrument"] == "Bass" else "TAB"
     sheet_title = (req.title or f"{stem.label} — {fmt_label}").strip()
     sheet_id = uuid.uuid4().hex[:10]
     ts = touch_now()
@@ -94,6 +99,8 @@ def create_sheet(project_id: str, req: CreateSheetRequest):
             chord_detail=req.chord_detail,
             tuning=eff_tuning,
             tab_mode=eff_mode,
+            drum_sensitivity=req.drum_sensitivity,
+            drum_kit_mode=req.drum_kit_mode,
         ),
     )
 
@@ -101,9 +108,9 @@ def create_sheet(project_id: str, req: CreateSheetRequest):
         progress(10, "Preparing score workspace...", stem.label)
         ws = ScoreWorkspace.load(pdir)
         ws = ensure_workspace_key(pdir, manifest, ws)
-        chords, tab = compute_sheet_data(pdir, manifest, ws, meta, progress_cb=progress)
+        chords, tab, drums = compute_sheet_data(pdir, manifest, ws, meta, progress_cb=progress)
         progress(94, "Saving sheet...", meta.title)
-        save_sheet_payload(pdir, meta, chords, tab)
+        save_sheet_payload(pdir, meta, chords, tab, drums)
         ws.sheets.append(meta)
         ws.save(pdir)
 
@@ -145,6 +152,10 @@ def update_sheet(project_id: str, sheet_id: str, req: UpdateSheetRequest):
             meta.settings.capo = 0
     if req.tab_mode is not None:
         meta.settings.tab_mode = req.tab_mode
+    if req.drum_sensitivity is not None:
+        meta.settings.drum_sensitivity = req.drum_sensitivity
+    if req.drum_kit_mode is not None:
+        meta.settings.drum_kit_mode = req.drum_kit_mode
     if req.chord_overrides is not None:
         meta.settings.chord_overrides = {
             str(k): v.strip() for k, v in req.chord_overrides.items() if v and v.strip()
@@ -162,15 +173,15 @@ def update_sheet(project_id: str, sheet_id: str, req: UpdateSheetRequest):
     )
     if needs_async:
         def _run(progress):
-            chords, tab = compute_sheet_data(pdir, manifest, ws, meta, progress_cb=progress)
-            save_sheet_payload(pdir, meta, chords, tab)
+            chords, tab, drums = compute_sheet_data(pdir, manifest, ws, meta, progress_cb=progress)
+            save_sheet_payload(pdir, meta, chords, tab, drums)
             ws.save(pdir)
 
         job = JOBS.launch(project_id, "score_convert", _run)
         return {"job_id": job.job_id, "sheet_id": sheet_id}
 
-    chords, tab = compute_sheet_data(pdir, manifest, ws, meta)
-    payload = save_sheet_payload(pdir, meta, chords, tab)
+    chords, tab, drums = compute_sheet_data(pdir, manifest, ws, meta)
+    payload = save_sheet_payload(pdir, meta, chords, tab, drums)
     ws.save(pdir)
     payload["workspace"] = get_score_workspace_payload(pdir, st)
     return payload
@@ -207,8 +218,8 @@ def update_workspace_key(project_id: str, req: UpdateWorkspaceKeyRequest):
 
     for sh in ws.sheets:
         try:
-            chords, tab = compute_sheet_data(pdir, manifest, ws, sh)
-            save_sheet_payload(pdir, sh, chords, tab)
+            chords, tab, drums = compute_sheet_data(pdir, manifest, ws, sh)
+            save_sheet_payload(pdir, sh, chords, tab, drums)
         except Exception:
             continue
 

@@ -1,7 +1,7 @@
 import { Check, Music, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../../store/useStudioStore";
-import { ChordDetail, ScoreFormat, TabMode } from "../../types";
+import { ChordDetail, DrumKitMode, DrumSensitivity, ScoreFormat, TabMode } from "../../types";
 
 export function ImportStemModal() {
   const open = useStudioStore((s) => s.scoreImportOpen);
@@ -15,6 +15,8 @@ export function ImportStemModal() {
   const [chordDetail, setChordDetail] = useState<ChordDetail>("standard");
   const [tuning, setTuning] = useState<string>("guitar_std");
   const [tabMode, setTabMode] = useState<TabMode>("poly");
+  const [drumSensitivity, setDrumSensitivity] = useState<DrumSensitivity>("standard");
+  const [drumKitMode, setDrumKitMode] = useState<DrumKitMode>("full");
   const [error, setError] = useState<string>("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -30,6 +32,8 @@ export function ImportStemModal() {
     setTuning(preferred.default_tuning);
     setTabMode(preferred.default_tab_mode);
     setChordDetail("standard");
+    setDrumSensitivity("standard");
+    setDrumKitMode("full");
     setError("");
   }, [open, stems.length]);
 
@@ -56,6 +60,8 @@ export function ImportStemModal() {
         chord_detail: chordDetail,
         tuning,
         tab_mode: tabMode,
+        drum_sensitivity: drumSensitivity,
+        drum_kit_mode: drumKitMode,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -146,6 +152,38 @@ export function ImportStemModal() {
                   ))}
                 </select>
               </label>
+            ) : format === "drums" ? (
+              <>
+                <label className="score-field">
+                  <span>Hit Sensitivity</span>
+                  <select
+                    value={drumSensitivity}
+                    onChange={(e) => setDrumSensitivity(e.target.value as DrumSensitivity)}
+                  >
+                    {(ws.drum_sensitivities || [
+                      { id: "tight", label: "Tight (Core Groove Only)" },
+                      { id: "standard", label: "Standard (Balanced Kit)" },
+                      { id: "detailed", label: "Detailed (Includes Ghost Notes)" },
+                    ]).map((d) => (
+                      <option key={d.id} value={d.id}>{d.label}</option>
+                    ))}
+                  </select>
+                </label>
+                <label className="score-field">
+                  <span>Kit Layout</span>
+                  <select
+                    value={drumKitMode}
+                    onChange={(e) => setDrumKitMode(e.target.value as DrumKitMode)}
+                  >
+                    {(ws.drum_kit_modes || [
+                      { id: "full", label: "Full Kit (Cymbals + Toms)" },
+                      { id: "core", label: "Core 4-Piece (Crash/HH/Snare/Kick)" },
+                    ]).map((m) => (
+                      <option key={m.id} value={m.id}>{m.label}</option>
+                    ))}
+                  </select>
+                </label>
+              </>
             ) : (
               <>
                 <label className="score-field">

@@ -1760,3 +1760,75 @@ button, select, input { font-family: inherit; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* Drum Notation Groove Widget */
+.score-drum-groove-card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  flex-wrap: wrap;
+}
+.score-drum-groove-left {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.score-drum-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--muted);
+}
+.score-drum-legend strong {
+  color: var(--text);
+  font-family: var(--mono);
+  margin-right: 2px;
+}
+.score-drum-mini-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--panel-alt);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 10px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.score-drum-mini-row {
+  display: grid;
+  grid-template-columns: 28px repeat(16, 17px);
+  align-items: center;
+  text-align: center;
+}
+.score-drum-mini-hdr {
+  color: var(--muted);
+  font-size: 10px;
+  margin-bottom: 2px;
+}
+.score-drum-mini-hdr .is-beat {
+  color: var(--text);
+  font-weight: 700;
+}
+.score-drum-mini-code {
+  text-align: left;
+  font-weight: 700;
+  color: var(--accent);
+}
+.score-drum-mini-cell {
+  color: rgba(139, 156, 182, 0.35);
+}
+.score-drum-mini-cell.has-hit {
+  color: var(--text);
+  font-weight: 700;
+}
+.score-drum-mini-cell.is-accent {
+  color: var(--accent);
+}

@@ -245,3 +245,112 @@ def export_musicxml(tab: TabData, chord_sheet: ChordSheetData | None = None) -> 
 
     ET.indent(root, space="  ")
     return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")
+
+
+def export_drum_musicxml(sheet) -> str:
+    """Generate a valid MusicXML 4.0 percussion score (GM channel 10) for a DrumSheetData."""
+    from .drums import DRUM_KIT_META, DrumGridHit
+
+    root = ET.Element("score-partwise", {"version": "4.0"})
+
+    work = ET.SubElement(root, "work")
+    ET.SubElement(work, "work-title").text = sheet.title
+
+    ident = ET.SubElement(root, "identification")
+    enc = ET.SubElement(ident, "encoding")
+    ET.SubElement(enc, "software").text = "DECOMPOST Studio"
+
+    plist = ET.SubElement(root, "part-list")
+    sp = ET.SubElement(plist, "score-part", {"id": "P1"})
+    ET.SubElement(sp, "part-name").text = f"Drum Kit ({sheet.stem_label})"
+
+    # Declare score-instrument & midi-instrument (channel 10, midi-unpitched = GM + 1)
+    inst_specs: list[tuple[str, str, int]] = []
+    for p in sheet.active_pieces:
+        m = DRUM_KIT_META[p]
+        inst_specs.append((f"P1-I-{p}", m["label"], int(m["midi"])))
+        if p == "hihat" and "midi_open" in m:
+            inst_specs.append(("P1-I-hihat_open", "Hi-Hat (Open)", int(m["midi_open"])))
+
+    for iid, ilabel, _gm in inst_specs:
+        si = ET.SubElement(sp, "score-instrument", {"id": iid})
+        ET.SubElement(si, "instrument-name").text = ilabel
+    for iid, _ilabel, gm in inst_specs:
+        mi = ET.SubElement(sp, "midi-instrument", {"id": iid})
+        ET.SubElement(mi, "midi-channel").text = "10"
+        ET.SubElement(mi, "midi-unpitched").text = str(gm + 1)
+
+    part = ET.SubElement(root, "part", {"id": "P1"})
+
+    for b in sheet.bars:
+        meas = ET.SubElement(part, "measure", {"number": str(b.bar_idx + 1)})
+        if b.bar_idx == 0:
+            attr = ET.SubElement(meas, "attributes")
+            ET.SubElement(attr, "divisions").text = "4"
+            time_el = ET.SubElement(attr, "time")
+            ET.SubElement(time_el, "beats").text = "4"
+            ET.SubElement(time_el, "beat-type").text = "4"
+            clef = ET.SubElement(attr, "clef")
+            ET.SubElement(clef, "sign").text = "percussion"
+            ET.SubElement(clef, "line").text = "2"
+
+            direction = ET.SubElement(meas, "direction", {"placement": "above"})
+            dtype = ET.SubElement(direction, "direction-type")
+            metro = ET.SubElement(dtype, "metronome")
+            ET.SubElement(metro, "beat-unit").text = "quarter"
+            ET.SubElement(metro, "per-minute").text = str(int(round(sheet.bpm)))
+            ET.SubElement(direction, "sound", {"tempo": f"{sheet.bpm:.1f}"})
+
+        by_step: dict[int, list[DrumGridHit]] = {}
+        for h in b.hits:
+            if 0 <= h.step < BAR:
+                by_step.setdefault(h.step, []).append(h)
+
+        if not by_step:
+            _add_rest(meas, 16)
+            continue
+
+        steps = sorted(by_step.keys())
+        cur = 0
+        for idx, st in enumerate(steps):
+            if st > cur:
+                _add_rest(meas, st - cur)
+                cur = st
+            nxt = steps[idx + 1] if idx + 1 < len(steps) else BAR
+            dur = max(1, min(4, nxt - st))
+            parts = split_duration(dur)
+            for p_idx, (d, ntype, dotted) in enumerate(parts):
+                for h_idx, h in enumerate(by_step[st]):
+                    if p_idx > 0:
+                        continue
+                    note = ET.SubElement(meas, "note")
+                    if h_idx > 0:
+                        ET.SubElement(note, "chord")
+                    m = DRUM_KIT_META[h.piece]
+                    unp = ET.SubElement(note, "unpitched")
+                    ET.SubElement(unp, "display-step").text = m["xml_step"]
+                    ET.SubElement(unp, "display-octave").text = str(m["xml_oct"])
+                    ET.SubElement(note, "duration").text = str(d)
+                    iid = "P1-I-hihat_open" if (h.piece == "hihat" and h.symbol == "o") else f"P1-I-{h.piece}"
+                    ET.SubElement(note, "instrument", {"id": iid})
+                    ET.SubElement(note, "voice").text = "1"
+                    ET.SubElement(note, "type").text = ntype
+                    if dotted:
+                        ET.SubElement(note, "dot")
+                    if m["notehead"] == "x":
+                        ET.SubElement(note, "notehead").text = "x"
+                    elif m["notehead"] == "x_circle":
+                        ET.SubElement(note, "notehead").text = "circle-x"
+                    if h.symbol == "g":
+                        ET.SubElement(note, "notehead", {"parentheses": "yes"}).text = "normal"
+                    if h.symbol == "O":
+                        notations = ET.SubElement(note, "notations")
+                        arts = ET.SubElement(notations, "articulations")
+                        ET.SubElement(arts, "accent")
+            cur = st + dur
+
+        if cur < BAR:
+            _add_rest(meas, BAR - cur)
+
+    ET.indent(root, space="  ")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + ET.tostring(root, encoding="unicode")

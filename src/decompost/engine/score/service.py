@@ -10,9 +10,10 @@ from ...models.project import FinalizedManifest, FinalizedStemEntry, ProjectStat
 from ...models.score import ScoreSheetMeta, ScoreWorkspace
 from ..separator import now_iso
 from .chords import ChordSheetData, analyze_stem_chords, render_chord_sheet_txt
+from .drums import DrumSheetData, build_drum_sheet, get_or_detect_drum_hits, render_ascii_drum_tab
 from .grid import NOTE_NAMES, ScoreGrid, detect_key_from_stems
-from .notation import export_musicxml
-from .pdf import render_chord_sheet_pdf, render_tab_pdf
+from .notation import export_drum_musicxml, export_musicxml
+from .pdf import render_chord_sheet_pdf, render_drum_pdf, render_tab_pdf
 from .tablature import TUNINGS, TabData, build_stem_tablature, render_ascii_tab
 from .transcribe import get_or_transcribe_notes, load_cached_notes_if_present
 
@@ -28,6 +29,12 @@ SCORE_FORMATS_CATALOG: list[dict] = [
         "label": "Guitar / Bass TAB",
         "status": "active",
         "description": "Fretboard tablature with Basic Pitch polyphonic & GPU CREPE lead transcription, SVG view, PDF & MusicXML 4.0.",
+    },
+    {
+        "id": "drums",
+        "label": "Drum Notation (Staff & TAB)",
+        "status": "active",
+        "description": "5-line Percussion Staff & Drum TAB grid (Kick, Snare, Hi-Hat, Crash, Ride, Toms) with PDF, TXT & MusicXML 4.0.",
     },
     {
         "id": "sheet_music",
@@ -58,6 +65,17 @@ CHORD_DETAILS_CATALOG: list[dict] = [
 TAB_MODES_CATALOG: list[dict] = [
     {"id": "poly", "label": "Polyphonic (Chords + Riffs)"},
     {"id": "lead", "label": "Single-Note Lead (CREPE GPU)"},
+]
+
+DRUM_SENSITIVITIES_CATALOG: list[dict] = [
+    {"id": "tight", "label": "Tight (Core Groove Only)"},
+    {"id": "standard", "label": "Standard (Balanced Kit)"},
+    {"id": "detailed", "label": "Detailed (Includes Ghost Notes)"},
+]
+
+DRUM_KIT_MODES_CATALOG: list[dict] = [
+    {"id": "full", "label": "Full Kit (Cymbals + Toms)"},
+    {"id": "core", "label": "Core 4-Piece (Crash/HH/Snare/Kick)"},
 ]
 
 
@@ -116,11 +134,11 @@ def recommend_for_stem(stem: FinalizedStemEntry) -> dict:
         }
     if role.startswith("drums"):
         return {
-            "recommended_formats": [],
-            "default_format": "chords",
+            "recommended_formats": ["drums"],
+            "default_format": "drums",
             "default_tuning": "guitar_std",
             "default_tab_mode": "poly",
-            "hint": "Percussive stem (Drum notation coming later)",
+            "hint": "Best for Drum Notation (5-Line Staff & Drum TAB)",
         }
     return {
         "recommended_formats": ["chords", "tab"],
@@ -173,7 +191,7 @@ def compute_sheet_data(
     ws: ScoreWorkspace,
     sheet_meta: ScoreSheetMeta,
     progress_cb: Callable[[int, str, str], None] | None = None,
-) -> tuple[ChordSheetData | None, TabData | None]:
+) -> tuple[ChordSheetData | None, TabData | None, DrumSheetData | None]:
     stem = _find_manifest_stem(manifest, sheet_meta.stem_id)
     if stem is None:
         raise FileNotFoundError(f"Stem '{sheet_meta.stem_id}' is not present in finalized/manifest.json")
@@ -183,6 +201,27 @@ def compute_sheet_data(
     bass_path = _find_bass_path(project_dir, manifest, stem.id)
     grid = ScoreGrid.from_manifest(manifest)
     cfg = sheet_meta.settings
+
+    if sheet_meta.format == "drums":
+        raw_hits = get_or_detect_drum_hits(
+            project_dir=project_dir,
+            manifest=manifest,
+            stem=stem,
+            progress_cb=progress_cb,
+        )
+        if progress_cb:
+            progress_cb(78, "Building drum staff & TAB grid...", stem.label)
+        drums = build_drum_sheet(
+            hits=raw_hits,
+            grid=grid,
+            manifest=manifest,
+            stem_id=stem.id,
+            stem_label=stem.label,
+            sensitivity=cfg.drum_sensitivity,
+            kit_mode=cfg.drum_kit_mode,
+            title=manifest.title,
+        )
+        return None, None, drums
 
     if sheet_meta.format == "chords":
         if progress_cb:
@@ -205,7 +244,7 @@ def compute_sheet_data(
             cached_notes=cached_poly,
             title=manifest.title,
         )
-        return chords, None
+        return chords, None, None
 
     # TAB sheet
     notes = get_or_transcribe_notes(
@@ -254,7 +293,7 @@ def compute_sheet_data(
         chord_sheet=chord_sheet,
         title=manifest.title,
     )
-    return chord_sheet, tab
+    return chord_sheet, tab, None
 
 
 def save_sheet_payload(
@@ -262,11 +301,13 @@ def save_sheet_payload(
     sheet_meta: ScoreSheetMeta,
     chords: ChordSheetData | None,
     tab: TabData | None,
+    drums: DrumSheetData | None = None,
 ) -> dict:
     payload = {
         "meta": sheet_meta.model_dump(),
         "chords": chords.to_dict() if chords is not None else None,
         "tab": tab.to_dict() if tab is not None else None,
+        "drums": drums.to_dict() if drums is not None else None,
     }
     sp = sheet_json_path(project_dir, sheet_meta.id)
     sp.parent.mkdir(parents=True, exist_ok=True)
@@ -284,16 +325,19 @@ def load_sheet_payload(
     if sp.exists():
         data = json.loads(sp.read_text(encoding="utf-8"))
         data["meta"] = sheet_meta.model_dump()
+        data.setdefault("drums", None)
         if manifest is not None:
             if data.get("chords") is not None:
                 data["chords"]["title"] = manifest.title
             if data.get("tab") is not None:
                 data["tab"]["title"] = manifest.title
+            if data.get("drums") is not None:
+                data["drums"]["title"] = manifest.title
         return data
     if manifest is None:
-        return {"meta": sheet_meta.model_dump(), "chords": None, "tab": None}
-    chords, tab = compute_sheet_data(project_dir, manifest, ws, sheet_meta)
-    return save_sheet_payload(project_dir, sheet_meta, chords, tab)
+        return {"meta": sheet_meta.model_dump(), "chords": None, "tab": None, "drums": None}
+    chords, tab, drums = compute_sheet_data(project_dir, manifest, ws, sheet_meta)
+    return save_sheet_payload(project_dir, sheet_meta, chords, tab, drums)
 
 
 def get_score_workspace_payload(project_dir: Path, state: ProjectState) -> dict:
@@ -332,6 +376,8 @@ def get_score_workspace_payload(project_dir: Path, state: ProjectState) -> dict:
         ],
         "chord_details": CHORD_DETAILS_CATALOG,
         "tab_modes": TAB_MODES_CATALOG,
+        "drum_sensitivities": DRUM_SENSITIVITIES_CATALOG,
+        "drum_kit_modes": DRUM_KIT_MODES_CATALOG,
         "note_names": NOTE_NAMES,
     }
 
@@ -344,8 +390,34 @@ def export_sheet_bytes(
     fmt: str,
 ) -> tuple[bytes, str, str]:
     """Return `(bytes, media_type, filename_suffix)` for a requested export format."""
-    chords, tab = compute_sheet_data(project_dir, manifest, ws, sheet_meta)
+    chords, tab, drums = compute_sheet_data(project_dir, manifest, ws, sheet_meta)
     key = fmt.lower().strip()
+
+    if key == "drums.txt":
+        if drums is None:
+            raise ValueError("Drum TAB export is only available for Drum Notation sheets.")
+        return render_ascii_drum_tab(drums).encode("utf-8"), "text/plain; charset=utf-8", "_drums_tab.txt"
+
+    if key == "drums_tab.pdf":
+        if drums is None:
+            raise ValueError("Drum TAB PDF export is only available for Drum Notation sheets.")
+        return render_drum_pdf(drums, include_staff=False, include_tab=True), "application/pdf", "_drums_tab.pdf"
+
+    if key == "drums_staff.pdf":
+        if drums is None:
+            raise ValueError("Drum Staff PDF export is only available for Drum Notation sheets.")
+        return render_drum_pdf(drums, include_staff=True, include_tab=False), "application/pdf", "_drums_staff.pdf"
+
+    if key == "drums_both.pdf":
+        if drums is None:
+            raise ValueError("Drum Notation PDF export is only available for Drum Notation sheets.")
+        return render_drum_pdf(drums, include_staff=True, include_tab=True), "application/pdf", "_drums_notation.pdf"
+
+    if key == "drums.musicxml":
+        if drums is None:
+            raise ValueError("Drum MusicXML export is only available for Drum Notation sheets.")
+        xml_str = export_drum_musicxml(drums)
+        return xml_str.encode("utf-8"), "application/vnd.recordare.musicxml+xml", "_drums.musicxml"
 
     if key == "chords.txt":
         if chords is None:
