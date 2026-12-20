@@ -416,6 +416,22 @@ function buildPipelineGraph(
     });
   }
 
+  for (const p of Object.values(proj.passes)) {
+    if (!p.enabled || !p.pass_id.startsWith("query_")) continue;
+    const targetId = p.child_stems[0];
+    if (!targetId || targetId === p.parent_stem) continue;
+    if (!nodeById.has(p.parent_stem) || !nodeById.has(targetId)) continue;
+    edges.push({
+      id: `query_${p.pass_id}`,
+      from: p.parent_stem,
+      to: targetId,
+      color: "#2dd4bf",
+      dashed: true,
+      curved: true,
+      label: "AI Extract",
+    });
+  }
+
   for (const p of proj.patches || []) {
     if (!nodeById.has(p.from_stem) || !nodeById.has(p.to_stem)) continue;
     edges.push({

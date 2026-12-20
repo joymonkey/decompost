@@ -17,6 +17,7 @@ from ..engine.separator import (
     run_alternate_take,
     run_dereverb_stem,
     run_on_demand_subsplit,
+    run_query_extract_stem,
 )
 from ..models.jobs import JOBS
 from ..models.project import (
@@ -410,7 +411,9 @@ def merge_stem_into(project_id: str, req: MergeStemRequest):
         if dp.destination_stem:
             referenced_stems.add(dp.destination_stem)
 
-    for pass_id in ("other_2s", "vocals_kara", "accomp_6s"):
+    for pass_id in reversed(list(st.passes.keys())):
+        if pass_id in ("root_4s", "raw_import"):
+            continue
         pstate = st.passes.get(pass_id)
         if not pstate or not pstate.enabled:
             continue
@@ -428,12 +431,14 @@ def merge_stem_into(project_id: str, req: MergeStemRequest):
             parent_id = pstate.parent_stem
             for c in children:
                 st.merges.pop(c, None)
+                if pass_id.startswith("query_") and c != parent_id:
+                    st.custom_stems.pop(c, None)
             # Re-point any external merge that targeted a child stem to the restored parent stem
             for k, v in list(st.merges.items()):
                 if v in children:
                     st.merges[k] = parent_id
             st.force_show_stems = [s for s in st.force_show_stems if s not in children]
-            parent_lbl = STEM_META.get(parent_id, {}).get("label", parent_id)
+            parent_lbl = resolve_stem_meta(st, parent_id)["label"]
             if st.undo_stack:
                 st.undo_stack[-1].description = f"Collapse {from_lbl} + {to_lbl} back into {parent_lbl}"
             # If we collapsed other_2s into `other`, update req.to_stem so accomp_6s can also check if needed
@@ -545,6 +550,50 @@ def carve_selection_to_new_stem(project_id: str, req: CarveNewStemRequest):
     )
     st = rebuild_rendered_stems(pdir, st)
     return build_project_payload(pdir, st)
+
+
+class QueryExtractRequest(BaseModel):
+    source_stem: str
+    query_stem: str | None = None
+    start_sec: float
+    end_sec: float
+    label: str
+    role: str = "custom"
+    color: str = "#2dd4bf"
+
+
+@router.post("/custom-stems/query-extract")
+def query_extract_new_stem(project_id: str, req: QueryExtractRequest):
+    """Extract a queried instrument across `source_stem` using Banquet (PaSST + Bandit)."""
+    pdir = get_project_dir(project_id)
+    st = ProjectState.load(pdir)
+    active_ids = {t.id for t in st.active_stems}
+    if req.source_stem not in active_ids:
+        raise HTTPException(400, f"Source stem '{req.source_stem}' is not active")
+    q_stem = req.query_stem or req.source_stem
+    if q_stem not in active_ids:
+        raise HTTPException(400, f"Query stem '{q_stem}' is not active")
+    if req.end_sec <= req.start_sec + 0.05:
+        raise HTTPException(400, "Selected query clip is too short")
+    clean_label = req.label.strip()
+    if not clean_label:
+        raise HTTPException(400, "Extracted stem label cannot be empty")
+
+    def task_fn(progress):
+        run_query_extract_stem(
+            project_dir=pdir,
+            source_stem=req.source_stem,
+            query_stem=q_stem,
+            query_start_sec=req.start_sec,
+            query_end_sec=req.end_sec,
+            label=clean_label,
+            role=req.role,
+            color=req.color,
+            progress=progress,
+        )
+
+    job = JOBS.launch(project_id=project_id, kind="query_extract", fn=task_fn)
+    return {"job": job.model_dump()}
 
 
 class RenameStemRequest(BaseModel):

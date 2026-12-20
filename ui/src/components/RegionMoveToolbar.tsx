@@ -1,4 +1,4 @@
-import { ArrowRightLeft, Plus, Scissors, Trash2, X } from "lucide-react";
+import { ArrowRightLeft, Plus, Scissors, Sparkles, Trash2, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
 import { FreqBand } from "../types";
@@ -13,6 +13,7 @@ export function RegionMoveToolbar() {
   const setLoopRange = useStudioStore((s) => s.setLoopRange);
   const applyRegionMove = useStudioStore((s) => s.applyRegionMove);
   const carveSelectionToNewStem = useStudioStore((s) => s.carveSelectionToNewStem);
+  const extractInstrumentByQuery = useStudioStore((s) => s.extractInstrumentByQuery);
   const removePatch = useStudioStore((s) => s.removePatch);
   const removeRescue = useStudioStore((s) => s.removeRescue);
   const removeBleedExtract = useStudioStore((s) => s.removeBleedExtract);
@@ -155,14 +156,42 @@ export function RegionMoveToolbar() {
               </>
             )}
 
-            <button
-              className="btn btn-primary btn-sm"
-              disabled={!targetStem || (isNewStem && !newLabel.trim())}
-              onClick={handleTransfer}
-            >
-              {isNewStem && <Plus size={13} />}
-              <span>{isNewStem ? "Carve to New Stem" : "Transfer Region"}</span>
-            </button>
+            {isNewStem ? (
+              <>
+                <button
+                  className="btn btn-sm"
+                  disabled={!newLabel.trim()}
+                  onClick={handleTransfer}
+                  title="Move only the highlighted time slice into the new lane (instant, no AI)"
+                >
+                  <Plus size={13} />
+                  <span>Carve Slice Only</span>
+                </button>
+                <button
+                  className="btn btn-primary btn-sm"
+                  disabled={!newLabel.trim()}
+                  onClick={() =>
+                    extractInstrumentByQuery({
+                      label: newLabel.trim() || selectedPreset.label,
+                      role: selectedPreset.role,
+                      color: selectedPreset.color,
+                    })
+                  }
+                  title="Use the highlighted slice as an audio example for Banquet AI to extract that instrument across the whole stem"
+                >
+                  <Sparkles size={13} />
+                  <span>Extract Across Song (AI)</span>
+                </button>
+              </>
+            ) : (
+              <button
+                className="btn btn-primary btn-sm"
+                disabled={!targetStem}
+                onClick={handleTransfer}
+              >
+                <span>Transfer Region</span>
+              </button>
+            )}
             <button className="btn btn-icon btn-sm" onClick={() => setSelection(null)} title="Clear selection">
               <X size={14} />
             </button>

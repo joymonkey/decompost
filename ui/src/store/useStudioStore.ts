@@ -35,6 +35,8 @@ interface StudioStore {
   current: ProjectPayload | null;
   activeJob: JobState | null;
   busyMessage: string;
+  errorMessage: string | null;
+  clearError: () => void;
 
   // Modals & Drawers
   uiMode: UiMode;
@@ -142,6 +144,11 @@ interface StudioStore {
     role: string;
     color: string;
     band: FreqBand;
+  }) => Promise<void>;
+  extractInstrumentByQuery: (params: {
+    label: string;
+    role: string;
+    color: string;
   }) => Promise<void>;
   renameStem: (stemId: string, label: string) => Promise<void>;
   removePatch: (patchId: string) => Promise<void>;
@@ -308,6 +315,8 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   current: null,
   activeJob: null,
   busyMessage: "",
+  errorMessage: null,
+  clearError: () => set({ errorMessage: null }),
 
   uiMode: (typeof window !== "undefined" && localStorage.getItem("decompost_ui_mode") === "advanced") ? "advanced" : "basic",
   libraryOpen: false,
@@ -442,7 +451,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const finalJob = get().activeJob;
     set({ activeJob: null });
     if (finalJob?.status === "failed") {
-      throw new Error(finalJob.error || "Separation failed");
+      const msg = finalJob.error || "Separation failed";
+      set({ errorMessage: msg });
+      throw new Error(msg);
     }
     await get().refreshLibrary();
     await get().openProject(project_id);
@@ -722,7 +733,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const finished = get().activeJob;
     set({ activeJob: null });
     if (finished?.status === "failed") {
-      throw new Error(finished.error || "Alternate model separation failed");
+      const msg = finished.error || "Alternate model separation failed";
+      set({ errorMessage: msg });
+      throw new Error(msg);
     }
     const fresh = await fetch(`/api/projects/${cur.project.project_id}`);
     if (fresh.ok) {
@@ -746,7 +759,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const finished = get().activeJob;
     set({ activeJob: null });
     if (finished?.status === "failed") {
-      throw new Error(finished.error || "Sub-split failed");
+      const msg = finished.error || "Sub-split failed";
+      set({ errorMessage: msg });
+      throw new Error(msg);
     }
     const fresh = await fetch(`/api/projects/${cur.project.project_id}`);
     if (fresh.ok) {
@@ -872,7 +887,9 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     const finished = get().activeJob;
     set({ activeJob: null });
     if (finished?.status === "failed") {
-      throw new Error(finished.error || "De-Reverb / De-Echo failed");
+      const msg = finished.error || "De-Reverb / De-Echo failed";
+      set({ errorMessage: msg });
+      throw new Error(msg);
     }
     const fresh = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}`);
     if (fresh.ok) {
@@ -1001,6 +1018,44 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       await applyUpdatedProjectPayload(await res.json(), set, get);
     } finally {
       set({ busyMessage: "" });
+    }
+  },
+
+  extractInstrumentByQuery: async ({ label, role, color }) => {
+    const cur = get().current;
+    const sel = get().selection;
+    const clean = label.trim();
+    if (!cur || !sel || !clean) return;
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(cur.project.project_id)}/custom-stems/query-extract`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          source_stem: sel.stemId,
+          query_stem: sel.stemId,
+          start_sec: sel.startSec,
+          end_sec: sel.endSec,
+          label: clean,
+          role,
+          color,
+        }),
+      }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    const { job } = await res.json();
+    set({ activeJob: job, selection: null });
+    await pollJobUntilDone(job.job_id, (j) => set({ activeJob: j }));
+    const finished = get().activeJob;
+    set({ activeJob: null });
+    if (finished?.status === "failed") {
+      const msg = finished.error || "Banquet query extraction failed";
+      set({ errorMessage: msg });
+      throw new Error(msg);
+    }
+    const fresh = await fetch(`/api/projects/${encodeURIComponent(cur.project.project_id)}`);
+    if (fresh.ok) {
+      await applyUpdatedProjectPayload(await fresh.json(), set, get);
     }
   },
 

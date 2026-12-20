@@ -27,6 +27,7 @@ from ..config import (
     STEM_META,
 )
 from ..models.project import (
+    CustomStemDef,
     DereverbPatch,
     PassId,
     PassState,
@@ -1055,6 +1056,107 @@ def run_dereverb_stem(
         )
     )
     progress(85, "Rendering cleaned stems", "Updating waveforms & spectrograms...")
+    return rebuild_rendered_stems(project_dir, state)
+
+
+def run_query_extract_stem(
+    project_dir: Path,
+    source_stem: str,
+    query_stem: str,
+    query_start_sec: float,
+    query_end_sec: float,
+    label: str,
+    role: str,
+    color: str,
+    progress: ProgressFn,
+) -> ProjectState:
+    """Extract a queried instrument across `source_stem` using Banquet (PaSST + Bandit)."""
+    import uuid
+
+    state = ProjectState.load(project_dir)
+    active_ids = {t.id for t in state.active_stems}
+    if source_stem not in active_ids:
+        raise ValueError(f"Source stem '{source_stem}' is not active")
+    if query_stem not in active_ids:
+        raise ValueError(f"Query stem '{query_stem}' is not active")
+
+    clean_label = label.strip()
+    if not clean_label:
+        raise ValueError("Extracted stem label cannot be empty")
+
+    src_wav = project_dir / "rendered_stems" / f"{source_stem}.wav"
+    qry_wav = project_dir / "rendered_stems" / f"{query_stem}.wav"
+    if not src_wav.exists():
+        raise ValueError(f"Rendered audio missing for '{source_stem}'")
+    if not qry_wav.exists():
+        raise ValueError(f"Rendered audio missing for '{query_stem}'")
+
+    progress(10, "Preparing audio query", f"Loading {source_stem} & reference clip...")
+    source_audio = load_stereo_44k(src_wav)
+    query_full = load_stereo_44k(qry_wav)
+    n_q = query_full.shape[1]
+    s0 = max(0, min(n_q, int(round(query_start_sec * SR))))
+    s1 = max(s0 + 1, min(n_q, int(round(query_end_sec * SR))))
+    query_slice = query_full[:, s0:s1]
+
+    slug = re.sub(r"[^a-z0-9]+", "_", clean_label.lower()).strip("_")[:18] or "stem"
+    new_id = f"custom_{slug}_{uuid.uuid4().hex[:4]}"
+    pass_id = f"query_{new_id}"
+    raw_dir = project_dir / "raw_passes" / pass_id / "takeA"
+
+    progress(12, "Running Banquet AI Query Separator", f"Extracting '{clean_label}' from {source_stem}...")
+    anchor_range = (s0, s1) if query_stem == source_stem else None
+    if MODEL_RUNNER_OVERRIDE is not None:
+        res = MODEL_RUNNER_OVERRIDE("query_extract", "banquet_ev-pre-aug.ckpt", source_audio)
+        extracted = res["extracted"].astype(np.float32)
+        if anchor_range is not None:
+            from .banquet import anchor_reference_slice
+
+            extracted = anchor_reference_slice(extracted, source_audio, s0, s1)
+            remainder = (source_audio - extracted).astype(np.float32)
+        else:
+            remainder = res["remainder"].astype(np.float32)
+    else:
+        from .banquet import run_banquet_query_separation
+
+        res = run_banquet_query_separation(
+            source_audio, query_slice, MODELS_DIR, progress=progress, anchor_range=anchor_range
+        )
+        extracted = res["extracted"].astype(np.float32)
+        remainder = res["remainder"].astype(np.float32)
+
+    raw_dir.mkdir(parents=True, exist_ok=True)
+    write_flac(raw_dir / f"{new_id}.flac", extracted)
+    write_flac(raw_dir / f"{source_stem}.flac", remainder)
+
+    src_lbl = resolve_stem_meta(state, source_stem)["label"]
+    state.push_undo(f"AI Extract '{clean_label}' from {src_lbl} (Banquet)")
+    state.custom_stems[new_id] = CustomStemDef(
+        id=new_id,
+        label=clean_label,
+        role=role or "custom",
+        color=color or "#2dd4bf",
+        order=60 + len(state.custom_stems),
+        created_from=source_stem,
+    )
+    state.passes[pass_id] = PassState(
+        pass_id=pass_id,
+        parent_stem=source_stem,
+        child_stems=[new_id, source_stem],
+        active_take="takeA",
+        takes=[
+            TakeInfo(
+                take_id="takeA",
+                model_id="banquet_ev-pre-aug.ckpt",
+                model_label="Banquet Query Separator (PaSST + Bandit)",
+                created_at=now_iso(),
+            )
+        ],
+        wiener=WienerParams(sharpness=1.15, debleed_gate=0.0, conserve_mix=True),
+        enabled=True,
+    )
+
+    progress(85, "Rendering extracted stem", "Updating waveforms & spectrograms...")
     return rebuild_rendered_stems(project_dir, state)
 
 

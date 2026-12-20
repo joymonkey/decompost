@@ -1,4 +1,4 @@
-import { Loader2 } from "lucide-react";
+import { AlertCircle, Loader2, X } from "lucide-react";
 import { useEffect } from "react";
 import { ExportModal } from "./components/ExportModal";
 import { FineTuneDrawer } from "./components/FineTuneDrawer";
@@ -19,6 +19,8 @@ export function App() {
   const current = useStudioStore((s) => s.current);
   const activeJob = useStudioStore((s) => s.activeJob);
   const busyMessage = useStudioStore((s) => s.busyMessage);
+  const errorMessage = useStudioStore((s) => s.errorMessage);
+  const clearError = useStudioStore((s) => s.clearError);
   const activeModule = useStudioStore((s) => s.activeModule);
   const activeSheet = useStudioStore((s) => s.activeSheet);
   const setLibraryOpen = useStudioStore((s) => s.setLibraryOpen);
@@ -57,6 +59,37 @@ export function App() {
   return (
     <div className="app-shell">
       <TopShell />
+
+      {errorMessage && (
+        <div
+          role="alert"
+          style={{
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "space-between",
+            gap: 12,
+            padding: "8px 16px",
+            background: "#450a0a",
+            borderBottom: "1px solid #ef4444",
+            color: "#fecaca",
+            fontSize: 13,
+          }}
+        >
+          <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+            <AlertCircle size={15} style={{ color: "#f87171", flexShrink: 0 }} />
+            <span>{errorMessage}</span>
+          </div>
+          <button
+            type="button"
+            className="btn btn-icon btn-sm"
+            onClick={clearError}
+            title="Dismiss error"
+            style={{ color: "#fca5a5" }}
+          >
+            <X size={14} />
+          </button>
+        </div>
+      )}
 
       {(activeJob || busyMessage) && (
         <div className="job-overlay" role="dialog" aria-modal="true" aria-label="Processing stems">

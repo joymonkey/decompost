@@ -69,13 +69,39 @@ export function FineTuneDrawer() {
     applyRemask(passId, defSharp, defBias, 0.0, true);
   };
 
+  const getPassTitle = (pid: string): string => {
+    if (PASS_TITLES[pid]) return PASS_TITLES[pid];
+    if (pid.startsWith("query_")) {
+      const targetId = pid.slice("query_".length);
+      const lbl =
+        current?.project.stem_labels?.[targetId] ||
+        current?.project.custom_stems?.[targetId]?.label ||
+        targetId;
+      return `AI Query Extract (${lbl})`;
+    }
+    return pid;
+  };
+
+  const getPassShortLabel = (pid: string): string => {
+    if (PASS_SHORT_LABELS[pid]) return PASS_SHORT_LABELS[pid];
+    if (pid.startsWith("query_")) {
+      const targetId = pid.slice("query_".length);
+      const lbl =
+        current?.project.stem_labels?.[targetId] ||
+        current?.project.custom_stems?.[targetId]?.label ||
+        targetId;
+      return `Extract: ${lbl}`;
+    }
+    return pid;
+  };
+
   return (
     <section className="finetune-drawer">
       <div className="drawer-head">
         <div className="drawer-title-stack">
           <div className="drawer-title">
             <Sliders size={15} />
-            <span>Stem Refinement — {PASS_TITLES[passId] || passId}</span>
+            <span>Stem Refinement — {getPassTitle(passId)}</span>
           </div>
           <div className="affected-stems-strip">
             <span className="affected-label">Affecting highlighted lanes:</span>
@@ -98,7 +124,7 @@ export function FineTuneDrawer() {
               className={`btn btn-sm ${pid === passId ? "btn-active-toggle" : ""}`}
               onClick={() => setFineTunePassId(pid as typeof passId)}
             >
-              {PASS_SHORT_LABELS[pid] || pid}
+              {getPassShortLabel(pid)}
             </button>
           ))}
           <button className="btn btn-icon btn-sm" onClick={() => setFineTunePassId(null)}>
@@ -267,7 +293,9 @@ export function FineTuneDrawer() {
             </div>
           ) : (
             <div className="small-note">
-              This sub-split pass uses Wiener-projected HTDemucs 6-Stem; adjust the Stem Bias &amp; Sharpness sliders on the left to shift Guitar / Keys / Other separation.
+              {passId.startsWith("query_")
+                ? "Extracted via Banquet AI Query — adjust Sharpness, De-Bleed Gate & Focus sliders on the left to tune isolation vs. bleed."
+                : "This sub-split pass uses Wiener-projected HTDemucs 6-Stem; adjust the Stem Bias & Sharpness sliders on the left to shift Guitar / Keys / Other separation."}
             </div>
           )}
         </div>
