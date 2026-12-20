@@ -12,10 +12,12 @@ DECOMPOST is built in phases around a clean handoff manifest (`finalized/manifes
 
 1. **Module 1 — Stem Decompiler & Refinement Studio *(Active)***  
    Upload any track, split it into an exact instrument tree, and refine every stem non-destructively while monitoring **Stems Mix**, **Original**, and **Residual (`Original − Σ Stems`)** in real time.
-2. **Module 2 — Score, TAB & Vocal Script *(Planned)***  
+2. **Module 2 — Score, TAB & Vocal Script *(Active)***  
    Generate playable guitar chords, TABs, sheet music, and vocal lyric timing from finalized stems.
-3. **Module 3 — Electronic & Chiptune Re-Composer *(Planned)***  
-   Convert finalized stems into electronic / chiptune arrangements.
+3. **Module 3 — Electronic & Chiptune Re-Composer *(Active)***  
+   Re-compose finalized stems with chiptune, electronic, acoustic, and custom sample kits.
+4. **Module 4 — Karaoke *(Planned)***  
+   Create and play karaoke tracks from finalized stems with synchronized on-screen vocal callouts and real-time audio visualizers during playback.
 
 ---
 
@@ -48,11 +50,32 @@ DECOMPOST is built in phases around a clean handoff manifest (`finalized/manifes
 
 ---
 
-## Tech Stack
+## Tech Stack & Credits
 
-- **Backend**: Python 3.11, FastAPI, Uvicorn, Pydantic v2, NumPy, SciPy, Librosa, SoundFile
-- **Separation Models**: PyTorch + Demucs (`htdemucs`, `htdemucs_ft`, `htdemucs_6s`), `audio-separator` / ONNX Runtime (`UVR_MDXNET_KARA_2`, `Kim_Vocal_2`), and custom HPSS / Mid-Side / Wiener STFT DSP
-- **Frontend**: React 18, TypeScript, Vite, Zustand, Lucide Icons, WebAudio API (compiled into `src/decompost/static_dist` and served by FastAPI as a single process)
+DECOMPOST builds on the incredible work of the open-source audio ML, DSP, and web communities:
+
+### AI Separation, Tagging & Transcription Models
+- **[Demucs v4 (Meta Research)](https://github.com/facebookresearch/demucs)** — Hybrid Transformer Demucs (`htdemucs`, `htdemucs_ft` 4× ensemble, `htdemucs_6s`) for core 4-stem and 6-stem separation.
+- **[python-audio-separator (Nomad Karaoke)](https://github.com/nomadkaraoke/python-audio-separator)** & **[Ultimate Vocal Remover (UVR5)](https://github.com/Anjok07/ultimatevocalremovergui)** ([TRvlvr model repo](https://github.com/TRvlvr/model_repo)) — model inference runtime and pretrained weights including:
+  - **BS-RoFormer SW** (`BS-Roformer-SW.ckpt`, built on [BS-RoFormer](https://github.com/lucidrains/BS-RoFormer) / [Music Source Separation Training](https://github.com/ZFTurbo/Music-Source-Separation-Training)) for 6-stem guitar, keys/organ, and other separation.
+  - **Mel-Band RoFormer Karaoke** (`mel_band_roformer_karaoke_aufr33_viperx_sdr_10.1956.ckpt`, by aufr33 & ViperX) for lead vs. backing vocal separation in stereo and narrow/mono mixes.
+  - **Mel-Band RoFormer De-Reverb & De-Echo V2** (`dereverb-echo_mel_band_roformer_sdr_13.4843_v2.ckpt`) & **UVR De-Echo / De-Reverb** (`UVR-DeEcho-DeReverb.pth`) for non-destructive de-reverb and de-echo cleanup.
+  - **UVR Wind & Brass Extractor** (`17_HP-Wind_Inst-UVR.pth`) for neural flute, horn, and wind separation.
+  - **MDX-Net Karaoke & Vocal Models** (`UVR_MDXNET_KARA_2.onnx`, `Kim_Vocal_2.onnx`) for fast ONNX lead/backing vocal takes.
+- **[Banquet (Query-Based Bandit)](https://github.com/kwatcharasupat/query-bandit)** ([`ev-pre-aug` checkpoint on Zenodo](https://zenodo.org/records/13694558)) — query-by-example neural instrument separation (**Extract Across Song (AI)**), paired with a custom STFT/Mel spectral-prototype matcher and reference-slice anchor.
+- **[PaSST (`hear21passt`)](https://github.com/kkoutini/PaSST)** trained on **[OpenMIC-2008](https://github.com/cosmir/openmic-2008)** — 20-class polyphonic audio instrument tagger powering pre-split Inspect detections, diagnostics, and Banquet query embeddings.
+- **[Basic Pitch (Spotify)](https://github.com/spotify/basic-pitch)** — lightweight polyphonic audio-to-MIDI transcription (run via ONNX Runtime) for Module 2 chords, notation, and TABs.
+- **[TorchCrepe](https://github.com/maxrmorrison/torchcrepe)** — neural pitch tracking for monophonic vocal and melody transcription in Module 2.
+
+### ML Runtime & Audio DSP
+- **[PyTorch](https://pytorch.org/)** & **[TorchAudio](https://pytorch.org/audio/)** (CUDA 12.4 GPU acceleration), **[ONNX Runtime](https://onnxruntime.ai/)**, **[timm](https://github.com/huggingface/pytorch-image-models)**
+- **[Librosa](https://librosa.org/)**, **[SciPy](https://scipy.org/)**, **[NumPy](https://numpy.org/)**, **[SoundFile](https://github.com/bastibe/python-soundfile)** — STFT Wiener re-masking, HPSS/Mid-Side separation, beat/downbeat detection, Mel spectrograms, and 24-bit FLAC / 16-bit WAV I/O.
+
+### Backend & Tooling
+- **[FastAPI](https://fastapi.tiangolo.com/)**, **[Uvicorn](https://www.uvicorn.org/)**, **[Pydantic v2](https://docs.pydantic.dev/)**, **[uv](https://docs.astral.sh/uv/)**, **[pytest](https://docs.pytest.org/)**
+
+### Frontend DAW Workbench
+- **[React 18](https://react.dev/)**, **[TypeScript](https://www.typescriptlang.org/)**, **[Vite](https://vite.dev/)**, **[Zustand](https://zustand-demo.pmnd.rs/)**, **[Lucide Icons](https://lucide.dev/)**, and the browser **[Web Audio API](https://developer.mozilla.org/en-US/docs/Web/API/Web_Audio_API)** (compiled into `src/decompost/static_dist` and served by FastAPI as a single process).
 
 ---
 

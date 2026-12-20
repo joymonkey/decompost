@@ -24,6 +24,7 @@ export function App() {
   const activeModule = useStudioStore((s) => s.activeModule);
   const activeSheet = useStudioStore((s) => s.activeSheet);
   const setLibraryOpen = useStudioStore((s) => s.setLibraryOpen);
+  const setActiveModule = useStudioStore((s) => s.setActiveModule);
   const togglePlay = useStudioStore((s) => s.togglePlay);
   const toggleScorePlay = useStudioStore((s) => s.toggleScorePlay);
   const toggleRemixPlay = useStudioStore((s) => s.toggleRemixPlay);
@@ -118,12 +119,22 @@ export function App() {
           <ScoreWorkspace />
         ) : activeModule === "remix" ? (
           <RemixWorkspace />
+        ) : activeModule === "karaoke" ? (
+          <div className="empty-state">
+            <h2>Module 4 — Karaoke (Coming Soon)</h2>
+            <p>
+              Build and play custom karaoke tracks from your finalized stems, with synchronized
+              on-screen vocal callouts and live audio visualizers during playback.
+            </p>
+            <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
+              Back to Stem Decompiler
+            </button>
+          </div>
         ) : current ? (
           <>
             <TransportBar />
             <RegionMoveToolbar />
             <TimelineWorkspace />
-            <FineTuneDrawer />
             <StemRescueDrawer />
           </>
         ) : (
@@ -140,6 +151,7 @@ export function App() {
       <LibraryModal />
       <ExportModal />
       <StemInspectModal />
+      <FineTuneDrawer />
       <HistoryModal />
     </div>
   );

@@ -1,7 +1,24 @@
-import { ChevronDown, ChevronRight, Gauge, GitBranch, ShieldAlert, Sparkles, Waves, X } from "lucide-react";
+import { Activity, AlertTriangle, ChevronDown, ChevronRight, Gauge, GitBranch, Info, Lightbulb, ShieldAlert, Sparkles, Waves, X } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
 import { BleedType, SubsplitCandidate } from "../types";
+
+const FAMILY_COLORS: Record<string, string> = {
+  brass: "#f59e0b",
+  woodwind: "#2dd4bf",
+  keys: "#06b6d4",
+  synth: "#818cf8",
+  guitar: "#fb923c",
+  strings: "#c084fc",
+  vocals: "#f472b6",
+  drums: "#ef4444",
+  bass: "#22c55e",
+};
+
+function fmtClock(sec: number): string {
+  const s = Math.max(0, Math.round(sec));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
+}
 
 const STEM_TO_PASS: Record<string, string> = {
   accompaniment: "accomp_6s",
@@ -71,17 +88,19 @@ export function StemInspectModal() {
     setDereverbDest("__remove__");
     setDereverbStrength(0.85);
 
-    // Reset Full Mix tree to collapsed 4-stem default with all leaves checked
+    // Reset Full Mix tree to collapsed 4-stem default with smart recommended models
     setExpandVocals(false);
     setExpandAccomp(false);
     setExpandOther(false);
     setHighPrecision(false);
-    setFullMixVocalsModel("UVR_MDXNET_KARA_2.onnx");
-    setFullMixAccompModel("htdemucs_6s");
+    const recModels = result.recommended_pass_models || {};
+    setFullMixVocalsModel(recModels.vocals_kara || "UVR_MDXNET_KARA_2.onnx");
+    setFullMixAccompModel(recModels.accomp_6s || "htdemucs_6s");
     setFullMixOtherModel(
-      result.summary.sustained_pct >= 65 && result.summary.stereo_width_pct < 25
-        ? "17_HP-Wind_Inst-UVR.pth"
-        : "hpss_lead_pad"
+      recModels.other_2s ||
+        (result.summary.sustained_pct >= 65 && result.summary.stereo_width_pct < 25
+          ? "17_HP-Wind_Inst-UVR.pth"
+          : "hpss_lead_pad")
     );
     setLeafChecked({
       vocals: true,
@@ -274,14 +293,103 @@ export function StemInspectModal() {
                 : `Inspect & ${result.can_subsplit ? "Sub-Split" : "Clean"}: ${result.label}`}
             </h2>
             <p className="modal-sub">
-              Quick acoustic scan — {result.summary.sustained_pct}% sustained tonal ·{" "}
-              {result.summary.percussive_pct}% percussive/attacks · {result.summary.sub_bass_pct}% sub-bass
+              Acoustic scan — {result.summary.sustained_pct}% sustained tonal ·{" "}
+              {result.summary.percussive_pct}% percussive/attacks ·{" "}
+              {result.summary.sub_bass_pct}% sub-bass ·{" "}
+              {result.summary.stereo_width_pct}% stereo width
             </p>
           </div>
           <button className="btn btn-icon" onClick={closeInspectModal}>
             <X size={18} />
           </button>
         </div>
+
+        {/* DETECTED INSTRUMENTS (OpenMIC-2008 PaSST) */}
+        {result.detected_instruments && result.detected_instruments.length > 0 && (
+          <div className="inspect-section detected-instruments-box">
+            <div className="inspect-section-head">
+              <Sparkles size={14} />
+              <strong>Detected Instruments</strong>
+            </div>
+            <div className="detected-instruments-bar">
+              {result.detected_instruments.map((inst) => (
+                <span
+                  key={inst.id}
+                  className={`instrument-chip inst-${inst.confidence}`}
+                  title={`${inst.label} (${inst.family}) — ${Math.round(inst.score * 100)}% confidence`}
+                >
+                  <span
+                    className="stem-dot"
+                    style={{
+                      width: 7,
+                      height: 7,
+                      backgroundColor: FAMILY_COLORS[inst.family] || "#38bdf8",
+                    }}
+                  />
+                  <span>{inst.label}</span>
+                  {uiMode === "advanced" && (
+                    <span className="inst-pct">{Math.round(inst.score * 100)}%</span>
+                  )}
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* HONEST DIAGNOSTICS */}
+        {result.diagnostics && result.diagnostics.length > 0 && (
+          <div className="diagnostic-list">
+            {result.diagnostics.map((d) => (
+              <div key={d.id} className={`diagnostic-card diag-${d.severity}`}>
+                <span className="diag-icon">
+                  {d.severity === "warning" ? (
+                    <AlertTriangle size={14} />
+                  ) : d.severity === "tip" ? (
+                    <Lightbulb size={14} />
+                  ) : (
+                    <Info size={14} />
+                  )}
+                </span>
+                <div className="inspect-item-info">
+                  <strong>{d.title}</strong>
+                  <span className="small-note">{d.message}</span>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* SECTION ENERGY & RESIDUAL HEALTH CHECK */}
+        {result.section_diagnostics &&
+          result.section_diagnostics.sections.length > 0 &&
+          (uiMode === "advanced" ||
+            (result.section_diagnostics.residual_rms_db !== null &&
+              result.section_diagnostics.residual_rms_db > -42)) && (
+            <div className="inspect-section section-health-box">
+              <div className="inspect-section-head">
+                <Activity size={14} />
+                <strong>Section Levels &amp; Residual Check</strong>
+              </div>
+              <div className="section-health-grid">
+                {result.section_diagnostics.sections.map((sec, idx) => (
+                  <div
+                    key={idx}
+                    className={`section-health-cell ${
+                      sec.residual_rms_db !== null && sec.residual_rms_db > -42 ? "hot" : ""
+                    }`}
+                  >
+                    <span className="sec-range">
+                      {fmtClock(sec.start_sec)}–{fmtClock(sec.end_sec)}
+                    </span>
+                    <span className="sec-db">{sec.stem_rms_db.toFixed(1)} dB</span>
+                    {sec.residual_rms_db !== null && (
+                      <span className="sec-res">res {sec.residual_rms_db.toFixed(1)} dB</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
         {/* FULL MIX: EXPANDABLE 3-LEVEL INSTRUMENT TREE */}
         {isFullMix ? (
@@ -372,7 +480,12 @@ export function StemInspectModal() {
                               className="ctrl-inline"
                               style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
                             >
-                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>
+                                AI Model:
+                                {result.recommended_pass_models?.vocals_kara === fullMixVocalsModel && (
+                                  <span className="suggested-pill" style={{ marginLeft: 5 }}>Recommended</span>
+                                )}
+                              </span>
                               <select
                                 className="rescue-select"
                                 style={{ flex: 1, maxWidth: 360 }}
@@ -415,7 +528,12 @@ export function StemInspectModal() {
                               className="ctrl-inline"
                               style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
                             >
-                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                              <span className="small-note" style={{ whiteSpace: "nowrap" }}>
+                                AI Model:
+                                {result.recommended_pass_models?.accomp_6s === fullMixAccompModel && (
+                                  <span className="suggested-pill" style={{ marginLeft: 5 }}>Recommended</span>
+                                )}
+                              </span>
                               <select
                                 className="rescue-select"
                                 style={{ flex: 1, maxWidth: 360 }}
@@ -481,7 +599,12 @@ export function StemInspectModal() {
                                         className="ctrl-inline"
                                         style={{ width: "100%", justifyContent: "space-between", gap: 8, marginBottom: 4 }}
                                       >
-                                        <span className="small-note" style={{ whiteSpace: "nowrap" }}>AI Model:</span>
+                                        <span className="small-note" style={{ whiteSpace: "nowrap" }}>
+                                          AI Model:
+                                          {result.recommended_pass_models?.other_2s === fullMixOtherModel && (
+                                            <span className="suggested-pill" style={{ marginLeft: 5 }}>Recommended</span>
+                                          )}
+                                        </span>
                                         <select
                                           className="rescue-select"
                                           style={{ flex: 1, maxWidth: 340 }}
@@ -549,7 +672,9 @@ export function StemInspectModal() {
                   className={`mode-btn ${!highPrecision ? "active" : ""}`}
                   onClick={() => {
                     setHighPrecision(false);
-                    setFullMixVocalsModel("UVR_MDXNET_KARA_2.onnx");
+                    setFullMixVocalsModel(
+                      result.recommended_pass_models?.vocals_kara || "UVR_MDXNET_KARA_2.onnx"
+                    );
                     setFullMixAccompModel("htdemucs_6s");
                   }}
                 >

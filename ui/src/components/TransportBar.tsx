@@ -8,12 +8,29 @@ export function formatTime(sec: number): string {
   return `${m}:${s.toFixed(1).padStart(4, "0")}`;
 }
 
+export function parseTimeInput(raw: string): number | null {
+  const s = raw.trim();
+  if (!s) return null;
+  if (s.includes(":")) {
+    const parts = s.split(":");
+    if (parts.length !== 2) return null;
+    const m = Number(parts[0]);
+    const sec = Number(parts[1]);
+    if (!Number.isFinite(m) || !Number.isFinite(sec) || m < 0 || sec < 0) return null;
+    return m * 60 + sec;
+  }
+  const val = Number(s);
+  if (!Number.isFinite(val) || val < 0) return null;
+  return val;
+}
+
 export function TransportBar() {
   const current = useStudioStore((s) => s.current);
   const playing = useStudioStore((s) => s.playing);
   const playheadSec = useStudioStore((s) => s.playheadSec);
   const monitorMode = useStudioStore((s) => s.monitorMode);
   const loopRange = useStudioStore((s) => s.loopRange);
+  const selection = useStudioStore((s) => s.selection);
   const zoom = useStudioStore((s) => s.zoom);
   const snapToGrid = useStudioStore((s) => s.snapToGrid);
 
@@ -46,9 +63,25 @@ export function TransportBar() {
     },
   ];
 
+  const activeModeHint = modes.find((m) => m.id === monitorMode)?.hint;
+
   return (
     <div className="transport-bar">
       <div className="transport-group">
+        <select
+          className={`monitor-select mon-select-${monitorMode}`}
+          aria-label="Reference Monitor"
+          value={monitorMode}
+          onChange={(e) => setMonitorMode(e.target.value as MonitorMode)}
+          title={activeModeHint}
+        >
+          {modes.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+
         <button className={`btn-transport ${playing ? "playing" : ""}`} onClick={togglePlay} title="Play / Pause (Space)">
           {playing ? <Pause size={16} /> : <Play size={16} />}
           <span>{playing ? "Pause" : "Play"}</span>
@@ -64,20 +97,21 @@ export function TransportBar() {
         </div>
       </div>
 
-      <div className="monitor-switch" role="group" aria-label="Reference Monitor">
-        {modes.map((m) => (
-          <button
-            key={m.id}
-            className={`mon-btn ${monitorMode === m.id ? `active mon-${m.id}` : ""}`}
-            onClick={() => setMonitorMode(m.id)}
-            title={m.hint}
-          >
-            {m.label}
-          </button>
-        ))}
-      </div>
-
       <div className="transport-group">
+        <button
+          className={`btn btn-sm ${selection ? "btn-loop-ready" : ""}`}
+          disabled={!selection}
+          onClick={() => selection && setLoopRange([selection.startSec, selection.endSec])}
+          title={
+            selection
+              ? `Loop selected region (${formatTime(selection.startSec)} – ${formatTime(selection.endSec)})`
+              : "Drag across a stem lane to select a region to loop"
+          }
+        >
+          <Repeat size={13} />
+          <span>Loop Selection</span>
+        </button>
+
         {loopRange && (
           <button
             className="loop-pill"
@@ -131,7 +165,7 @@ export function TransportBar() {
           <input
             type="range"
             min={1}
-            max={10}
+            max={20}
             step={0.5}
             value={zoom}
             onChange={(e) => setZoom(parseFloat(e.target.value))}

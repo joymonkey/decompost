@@ -134,7 +134,7 @@ export function TopShell() {
             <button
               className={`btn ${proj.finalized_at ? "btn-finalized" : "btn-outline"}`}
               onClick={finalizeStems}
-              title="Lock finalized stems & write finalized/manifest.json for Module 2 & Module 3"
+              title="Lock finalized stems & write finalized/manifest.json for downstream modules (Score, Re-Composer & Karaoke)"
             >
               <CheckCircle2 size={15} />
               <span>{proj.finalized_at ? "Stems Finalized" : "Finalize Stems"}</span>

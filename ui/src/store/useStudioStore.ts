@@ -568,7 +568,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     });
   },
 
-  setZoom: (zoom: number) => set({ zoom: Math.max(1, Math.min(12, zoom)) }),
+  setZoom: (zoom: number) => set({ zoom: Math.max(1, Math.min(20, zoom)) }),
   setSnapToGrid: (snap: boolean) => set({ snapToGrid: snap }),
   setSelection: (sel: RegionSelection | null) => set({ selection: sel }),
   setLibraryOpen: (open: boolean) => set({ libraryOpen: open }),

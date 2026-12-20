@@ -51,12 +51,34 @@ export function FineTuneDrawer() {
     if (other) setAltModelId(other.id);
   }, [passId, passState?.active_take, current?.project.updated_at]);
 
+  useEffect(() => {
+    if (!passId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFineTunePassId(null);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [passId, setFineTunePassId]);
+
   if (!passId || !passState || !current) return null;
 
   const models = meta?.pass_models[passId] || [];
   const stemMeta = meta?.stem_meta || {};
   const suppressedSet = new Set((current.project.suppressed_stems || []).map((s) => s.id));
   const affectedActiveStems = current.project.active_stems.filter((s) => s.source_pass === passId);
+
+  const getStemLabel = (cid: string): string =>
+    current.project.stem_labels?.[cid] ||
+    current.project.custom_stems?.[cid]?.label ||
+    current.project.active_stems.find((s) => s.id === cid)?.label ||
+    stemMeta[cid]?.label ||
+    cid;
+
+  const getStemColor = (cid: string): string =>
+    current.project.custom_stems?.[cid]?.color ||
+    current.project.active_stems.find((s) => s.id === cid)?.color ||
+    stemMeta[cid]?.color ||
+    "#38bdf8";
 
   const handleReset = () => {
     const defSharp = passId === "root_4s" ? 1.0 : 1.25;
@@ -96,8 +118,15 @@ export function FineTuneDrawer() {
   };
 
   return (
-    <section className="finetune-drawer">
-      <div className="drawer-head">
+    <div className="modal-backdrop" onClick={() => setFineTunePassId(null)}>
+      <div
+        className="modal-box finetune-modal"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Stem Refinement — ${getPassTitle(passId)}`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="drawer-head">
         <div className="drawer-title-stack">
           <div className="drawer-title">
             <Sliders size={15} />
@@ -201,12 +230,12 @@ export function FineTuneDrawer() {
                   <span
                     className="stem-dot"
                     style={{
-                      backgroundColor: stemMeta[cid]?.color || "#38bdf8",
+                      backgroundColor: getStemColor(cid),
                       display: "inline-block",
                       marginRight: 5,
                     }}
                   />
-                  {stemMeta[cid]?.label || cid} {uiMode === "basic" ? "Focus" : "Bias"}
+                  {getStemLabel(cid)} {uiMode === "basic" ? "Focus" : "Bias"}
                   {suppressedSet.has(cid) ? " (silent/hidden)" : ""}:{" "}
                   <strong>{(bias[cid] ?? 1.0).toFixed(2)}×</strong>
                 </span>
@@ -300,6 +329,13 @@ export function FineTuneDrawer() {
           )}
         </div>
       </div>
-    </section>
+
+      <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 14 }}>
+        <button className="btn btn-ghost btn-sm" onClick={() => setFineTunePassId(null)}>
+          Close
+        </button>
+      </div>
+      </div>
+    </div>
   );
 }

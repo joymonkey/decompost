@@ -2350,3 +2350,196 @@ button, select, input { font-family: inherit; }
   max-width: 440px;
   line-height: 1.5;
 }
+
+/* Tier 3: Detected Instruments, Honest Diagnostics & Section Health Check */
+.detected-instruments-box {
+  padding: 10px 14px;
+}
+.detected-instruments-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 4px;
+}
+.instrument-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #141d2e;
+  border: 1px solid #2b3a55;
+  color: #e2e8f0;
+}
+.instrument-chip.inst-strong {
+  border-color: #10b981;
+  background: rgba(16, 185, 129, 0.12);
+}
+.instrument-chip.inst-moderate {
+  border-color: #d97706;
+  background: rgba(217, 119, 6, 0.10);
+}
+.inst-pct {
+  font-family: var(--mono);
+  font-size: 10px;
+  color: #94a3b8;
+}
+.diagnostic-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+.diagnostic-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 9px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  font-size: 12px;
+}
+.diagnostic-card .diag-icon {
+  margin-top: 2px;
+  flex-shrink: 0;
+  display: inline-flex;
+}
+.diagnostic-card.diag-warning {
+  background: rgba(217, 119, 6, 0.10);
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fde68a;
+}
+.diagnostic-card.diag-warning .small-note {
+  color: #fef3c7;
+  opacity: 0.88;
+}
+.diagnostic-card.diag-info {
+  background: rgba(14, 165, 233, 0.10);
+  border-color: rgba(56, 189, 248, 0.4);
+  color: #bae6fd;
+}
+.diagnostic-card.diag-info .small-note {
+  color: #e0f2fe;
+  opacity: 0.85;
+}
+.diagnostic-card.diag-tip {
+  background: rgba(20, 184, 166, 0.10);
+  border-color: rgba(45, 212, 191, 0.4);
+  color: #99f6e4;
+}
+.diagnostic-card.diag-tip .small-note {
+  color: #ccfbf1;
+  opacity: 0.85;
+}
+.section-health-box {
+  padding: 10px 14px;
+}
+.section-health-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+  gap: 6px;
+  margin-top: 6px;
+}
+.section-health-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: #131c2b;
+  border: 1px solid #243248;
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+.section-health-cell.hot {
+  border-color: rgba(245, 158, 11, 0.5);
+  background: rgba(217, 119, 6, 0.08);
+}
+.section-health-cell .sec-range {
+  color: #94a3b8;
+  font-size: 10px;
+}
+.section-health-cell .sec-db {
+  color: #e2e8f0;
+  font-weight: 700;
+}
+.section-health-cell .sec-res {
+  color: #fbbf24;
+  font-size: 9.5px;
+}
+
+/* Studio UI Polish: Fine-Tune Modal, Cursor Time Tooltip, Editable Selection Times & Loop Ready */
+.finetune-modal {
+  max-width: 900px;
+  width: 92vw;
+  max-height: 88vh;
+  overflow-y: auto;
+}
+.cursor-time-tooltip {
+  position: fixed;
+  pointer-events: none;
+  z-index: 9999;
+  background: rgba(15, 23, 42, 0.94);
+  border: 1px solid #38bdf8;
+  color: #f8fafc;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 4px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+  white-space: nowrap;
+}
+.time-edit-input {
+  width: 60px;
+  background: #0b101a;
+  color: #fef08a;
+  border: 1px solid #475569;
+  border-radius: 4px;
+  padding: 2px 5px;
+  font-family: var(--mono);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-align: center;
+}
+.time-edit-input:focus {
+  outline: none;
+  border-color: #facc15;
+  box-shadow: 0 0 0 1px rgba(250, 204, 21, 0.35);
+}
+.btn-loop-ready {
+  border-color: rgba(56, 189, 248, 0.55);
+  color: #bae6fd;
+  background: rgba(14, 165, 233, 0.14);
+}
+.btn-loop-ready:hover:not(:disabled) {
+  background: rgba(14, 165, 233, 0.24);
+}
+.monitor-select {
+  background: #0b101a;
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 5px 8px;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.monitor-select:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+.monitor-select.mon-select-stems {
+  border-color: rgba(56, 189, 248, 0.5);
+  color: #bae6fd;
+}
+.monitor-select.mon-select-original {
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+.monitor-select.mon-select-residual {
+  border-color: rgba(244, 63, 94, 0.55);
+  color: #fecdd3;
+}

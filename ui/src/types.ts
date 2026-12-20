@@ -165,6 +165,38 @@ export interface TreeChildSpec {
   note: string;
 }
 
+export interface DetectedInstrument {
+  id: string;
+  label: string;
+  family: string;
+  score: number;
+  confidence: "strong" | "moderate" | "faint";
+}
+
+export interface InspectDiagnostic {
+  id: string;
+  severity: "warning" | "info" | "tip";
+  title: string;
+  message: string;
+}
+
+export interface SectionHealthWindow {
+  start_sec: number;
+  end_sec: number;
+  stem_rms_db: number;
+  residual_rms_db: number | null;
+}
+
+export interface SectionDiagnostics {
+  duration_sec: number;
+  stem_rms_db: number;
+  stem_peak_db: number;
+  clip_count: number;
+  residual_rms_db: number | null;
+  worst_residual_section: SectionHealthWindow | null;
+  sections: SectionHealthWindow[];
+}
+
 export interface StemInspectResult {
   stem_id: string;
   label: string;
@@ -180,9 +212,13 @@ export interface StemInspectResult {
   mixed_in_bleed: MixedBleedCandidate[];
   recommended_preset?: string | null;
   recommended_model_id?: string | null;
+  recommended_pass_models?: Record<string, string>;
   recommendation_reason?: string;
   suggested_expansions?: string[];
   tree_children?: Record<string, TreeChildSpec[]>;
+  detected_instruments?: DetectedInstrument[];
+  diagnostics?: InspectDiagnostic[];
+  section_diagnostics?: SectionDiagnostics;
 }
 
 export interface HistoryEntry {

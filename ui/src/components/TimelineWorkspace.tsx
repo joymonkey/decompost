@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
 import { StemLane } from "./StemLane";
 import { formatTime } from "./TransportBar";
@@ -8,6 +8,7 @@ export function TimelineWorkspace() {
   const zoom = useStudioStore((s) => s.zoom);
   const playheadSec = useStudioStore((s) => s.playheadSec);
   const loopRange = useStudioStore((s) => s.loopRange);
+  const selection = useStudioStore((s) => s.selection);
   const snapToGrid = useStudioStore((s) => s.snapToGrid);
   const seek = useStudioStore((s) => s.seek);
   const setLoopRange = useStudioStore((s) => s.setLoopRange);
@@ -31,6 +32,23 @@ export function TimelineWorkspace() {
   }, [current]);
 
   const timelineWidth = Math.round(viewportW * zoom);
+  const prevTimelineWidthRef = useRef<number>(timelineWidth);
+  const prevZoomRef = useRef<number>(zoom);
+
+  useLayoutEffect(() => {
+    const el = scrollWrapRef.current;
+    if (el && current && zoom !== prevZoomRef.current) {
+      const dur = Math.max(0.1, current.project.duration_sec);
+      const anchorSec = selection
+        ? 0.5 * (selection.startSec + selection.endSec)
+        : ((el.scrollLeft + viewportW * 0.5) / Math.max(1, prevTimelineWidthRef.current)) * dur;
+      const targetScroll = Math.round((anchorSec / dur) * timelineWidth - viewportW * 0.5);
+      const maxScroll = Math.max(0, timelineWidth - viewportW);
+      el.scrollLeft = Math.max(0, Math.min(maxScroll, targetScroll));
+    }
+    prevTimelineWidthRef.current = timelineWidth;
+    prevZoomRef.current = zoom;
+  }, [zoom, timelineWidth, viewportW, current, selection]);
 
   useEffect(() => {
     const canvas = rulerRef.current;
@@ -39,11 +57,12 @@ export function TimelineWorkspace() {
     const dur = Math.max(0.1, project.duration_sec);
     const h = 28;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.floor(timelineWidth * dpr);
+    const effDprX = Math.min(dpr, 30000 / Math.max(1, timelineWidth));
+    canvas.width = Math.max(1, Math.floor(timelineWidth * effDprX));
     canvas.height = Math.floor(h * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
+    ctx.scale(effDprX, dpr);
 
     ctx.fillStyle = "#111826";
     ctx.fillRect(0, 0, timelineWidth, h);

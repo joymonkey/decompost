@@ -2,7 +2,7 @@ import { ArrowRightLeft, Plus, Scissors, Sparkles, Trash2, X } from "lucide-reac
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../store/useStudioStore";
 import { FreqBand } from "../types";
-import { formatTime } from "./TransportBar";
+import { formatTime, parseTimeInput } from "./TransportBar";
 
 export function RegionMoveToolbar() {
   const meta = useStudioStore((s) => s.meta);
@@ -10,7 +10,6 @@ export function RegionMoveToolbar() {
   const uiMode = useStudioStore((s) => s.uiMode);
   const selection = useStudioStore((s) => s.selection);
   const setSelection = useStudioStore((s) => s.setSelection);
-  const setLoopRange = useStudioStore((s) => s.setLoopRange);
   const applyRegionMove = useStudioStore((s) => s.applyRegionMove);
   const carveSelectionToNewStem = useStudioStore((s) => s.carveSelectionToNewStem);
   const extractInstrumentByQuery = useStudioStore((s) => s.extractInstrumentByQuery);
@@ -37,6 +36,61 @@ export function RegionMoveToolbar() {
   const [band, setBand] = useState<FreqBand>("full");
   const [newPresetId, setNewPresetId] = useState<string>("organ");
   const [newLabel, setNewLabel] = useState<string>("Organ");
+  const [startDraft, setStartDraft] = useState<string>("");
+  const [endDraft, setEndDraft] = useState<string>("");
+
+  useEffect(() => {
+    if (selection) {
+      setStartDraft(formatTime(selection.startSec));
+      setEndDraft(formatTime(selection.endSec));
+    }
+  }, [selection?.startSec, selection?.endSec, selection?.stemId]);
+
+  const commitTimes = (nextStartStr: string, nextEndStr: string) => {
+    if (!selection || !current) return;
+    const dur = current.project.duration_sec;
+    let s = parseTimeInput(nextStartStr);
+    let e = parseTimeInput(nextEndStr);
+    if (s === null || e === null) {
+      setStartDraft(formatTime(selection.startSec));
+      setEndDraft(formatTime(selection.endSec));
+      return;
+    }
+    s = Math.max(0, Math.min(dur, s));
+    e = Math.max(0, Math.min(dur, e));
+    if (s > e) {
+      const tmp = s;
+      s = e;
+      e = tmp;
+    }
+    if (e - s < 0.05) {
+      e = Math.min(dur, s + 0.05);
+    }
+    setSelection({ stemId: selection.stemId, startSec: s, endSec: e });
+    setStartDraft(formatTime(s));
+    setEndDraft(formatTime(e));
+  };
+
+  const handleTimeKey = (
+    e: React.KeyboardEvent<HTMLInputElement>,
+    which: "start" | "end"
+  ) => {
+    if (!selection || !current) return;
+    if (e.key === "Enter") {
+      commitTimes(startDraft, endDraft);
+      e.currentTarget.blur();
+    } else if (e.key === "Escape") {
+      setStartDraft(formatTime(selection.startSec));
+      setEndDraft(formatTime(selection.endSec));
+      e.currentTarget.blur();
+    } else if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+      e.preventDefault();
+      const delta = (e.key === "ArrowUp" ? 1 : -1) * (e.shiftKey ? 0.5 : 0.1);
+      const nextS = which === "start" ? Math.max(0, selection.startSec + delta) : selection.startSec;
+      const nextE = which === "end" ? Math.max(0, selection.endSec + delta) : selection.endSec;
+      commitTimes(formatTime(nextS), formatTime(nextE));
+    }
+  };
 
   useEffect(() => {
     if (
@@ -82,19 +136,32 @@ export function RegionMoveToolbar() {
         <div className="region-action-row">
           <div className="region-badge">
             <Scissors size={14} />
+            <span>Selected</span>
+            <input
+              type="text"
+              className="time-edit-input"
+              aria-label="Selection start time"
+              title="Start time (M:SS.s or seconds — Arrow keys nudge ±0.1s, Shift+Arrow ±0.5s)"
+              value={startDraft}
+              onChange={(e) => setStartDraft(e.target.value)}
+              onBlur={() => commitTimes(startDraft, endDraft)}
+              onKeyDown={(e) => handleTimeKey(e, "start")}
+            />
+            <span>–</span>
+            <input
+              type="text"
+              className="time-edit-input"
+              aria-label="Selection end time"
+              title="End time (M:SS.s or seconds — Arrow keys nudge ±0.1s, Shift+Arrow ±0.5s)"
+              value={endDraft}
+              onChange={(e) => setEndDraft(e.target.value)}
+              onBlur={() => commitTimes(startDraft, endDraft)}
+              onKeyDown={(e) => handleTimeKey(e, "end")}
+            />
             <span>
-              Selected <strong>{formatTime(selection.startSec)} – {formatTime(selection.endSec)}</strong> on{" "}
-              <strong>{fromLabel}</strong>
+              on <strong>{fromLabel}</strong>
             </span>
           </div>
-
-          <button
-            className="btn btn-sm"
-            onClick={() => setLoopRange([selection.startSec, selection.endSec])}
-            title="Set practice loop to this selection to audition before moving"
-          >
-            Loop Selection
-          </button>
 
           <div className="region-controls">
             <ArrowRightLeft size={14} />

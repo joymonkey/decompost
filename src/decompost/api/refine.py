@@ -140,7 +140,18 @@ def inspect_stem(project_id: str, stem_id: str):
         raise HTTPException(404, f"Rendered audio missing for '{stem_id}'")
     arr = load_stereo_44k(wp)
     active_ids = [t.id for t in st.active_stems]
-    return analyze_stem_contents(arr, stem_id, active_ids, can_subsplit=track.can_subsplit)
+    meta = resolve_stem_meta(st, stem_id)
+    res_path = pdir / "rendered_stems" / "residual.wav"
+    res_audio = load_stereo_44k(res_path, arr.shape[1]) if (stem_id != "full_mix" and res_path.exists()) else None
+    return analyze_stem_contents(
+        arr,
+        stem_id,
+        active_ids,
+        can_subsplit=track.can_subsplit,
+        residual_audio=res_audio,
+        stem_label=meta["label"],
+        stem_color=meta["color"],
+    )
 
 
 @router.post("/subsplit/{stem_id}")
@@ -177,9 +188,9 @@ def add_bleed_extract(project_id: str, req: ExtractBleedRequest):
         raise HTTPException(400, f"Source stem '{req.source_stem}' is not active")
 
     dest = req.destination_stem if (req.destination_stem in active_ids and req.destination_stem != req.source_stem) else None
-    src_lbl = STEM_META.get(req.source_stem, {}).get("label", req.source_stem)
+    src_lbl = resolve_stem_meta(st, req.source_stem)["label"]
     bleed_lbl = {"drums": "Drum bleed", "bass": "Sub-bass bleed", "high_synth": "Synth/high bleed"}[req.bleed_type]
-    dest_lbl = STEM_META.get(dest, {}).get("label", dest) if dest else "Removed"
+    dest_lbl = resolve_stem_meta(st, dest)["label"] if dest else "Removed"
 
     st.push_undo(f"Extract {bleed_lbl} from {src_lbl}")
     patch = BleedExtractPatch(
@@ -232,13 +243,13 @@ def apply_inspect_actions(project_id: str, stem_id: str, req: ApplyInspectReques
     if not req.do_subsplit and not req.bleed_extracts:
         raise HTTPException(400, "Select at least one bleed cleanup or sub-split action")
 
-    src_lbl = STEM_META.get(stem_id, {}).get("label", stem_id)
+    src_lbl = resolve_stem_meta(st, stem_id)["label"]
     bleed_labels = {"drums": "Drum bleed", "bass": "Sub-bass bleed", "high_synth": "Synth/high bleed"}
 
     new_patches: list[BleedExtractPatch] = []
     for sel in req.bleed_extracts:
         dest = sel.destination_stem if (sel.destination_stem in active_ids and sel.destination_stem != stem_id) else None
-        dest_lbl = STEM_META.get(dest, {}).get("label", dest) if dest else "Removed"
+        dest_lbl = resolve_stem_meta(st, dest)["label"] if dest else "Removed"
         new_patches.append(
             BleedExtractPatch(
                 id=uuid.uuid4().hex[:10],
@@ -337,7 +348,7 @@ def restore_suppressed_stem(project_id: str, stem_id: str):
     """Restore a silent, manually hidden, or merged stem back into the active lanes."""
     pdir = get_project_dir(project_id)
     st = ProjectState.load(pdir)
-    st.push_undo(f"Restore {STEM_META.get(stem_id, {}).get('label', stem_id)} lane")
+    st.push_undo(f"Restore {resolve_stem_meta(st, stem_id)['label']} lane")
     st.merges.pop(stem_id, None)
     if stem_id in st.hidden_stems:
         st.hidden_stems = [s for s in st.hidden_stems if s != stem_id]
@@ -356,7 +367,7 @@ def hide_stem(project_id: str, stem_id: str):
     if stem_id in active_ids and len(active_ids) <= 1:
         raise HTTPException(400, "Cannot remove the last remaining stem lane")
 
-    lbl = STEM_META.get(stem_id, {}).get("label", stem_id)
+    lbl = resolve_stem_meta(st, stem_id)["label"]
     st.push_undo(f"Remove {lbl} lane")
     st.force_show_stems = [s for s in st.force_show_stems if s != stem_id]
     if stem_id not in st.hidden_stems:
@@ -381,8 +392,8 @@ def merge_stem_into(project_id: str, req: MergeStemRequest):
     if req.from_stem == req.to_stem:
         raise HTTPException(400, "Cannot merge a stem into itself")
 
-    from_lbl = STEM_META.get(req.from_stem, {}).get("label", req.from_stem)
-    to_lbl = STEM_META.get(req.to_stem, {}).get("label", req.to_stem)
+    from_lbl = resolve_stem_meta(st, req.from_stem)["label"]
+    to_lbl = resolve_stem_meta(st, req.to_stem)["label"]
     st.push_undo(f"Move {from_lbl} into {to_lbl}")
     # Re-point any existing merges targeting from_stem so chains stay flat
     for k, v in list(st.merges.items()):
@@ -469,7 +480,9 @@ def add_region_patch(project_id: str, req: CreatePatchRequest):
     if req.end_sec <= req.start_sec + 0.02:
         raise HTTPException(400, "Selected time region is too short")
 
-    st.push_undo(f"Move {req.start_sec:.1f}s-{req.end_sec:.1f}s ({req.from_stem} -> {req.to_stem})")
+    from_lbl = resolve_stem_meta(st, req.from_stem)["label"]
+    to_lbl = resolve_stem_meta(st, req.to_stem)["label"]
+    st.push_undo(f"Move {req.start_sec:.1f}s-{req.end_sec:.1f}s ({from_lbl} -> {to_lbl})")
     patch = RegionPatch(
         id=uuid.uuid4().hex[:10],
         start_sec=round(req.start_sec, 4),
@@ -478,7 +491,7 @@ def add_region_patch(project_id: str, req: CreatePatchRequest):
         to_stem=req.to_stem,
         band=req.band,
         crossfade_ms=req.crossfade_ms,
-        label=f"{req.from_stem} -> {req.to_stem} ({req.band})",
+        label=f"{from_lbl} -> {to_lbl} ({req.band})",
     )
     st.patches.append(patch)
     st = rebuild_rendered_stems(pdir, st)

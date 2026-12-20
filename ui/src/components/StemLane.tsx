@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } fro
 import { audioEngine } from "../audio/MultiTrackEngine";
 import { useStudioStore } from "../store/useStudioStore";
 import { BarGrid, LaneVisual, PassState, RegionPatch, StemTrack } from "../types";
+import { formatTime } from "./TransportBar";
 
 interface Props {
   track: StemTrack;
@@ -57,7 +58,11 @@ export function StemLane({
   timelineWidth,
 }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const hoverTipRef = useRef<HTMLDivElement | null>(null);
   const dragStartRef = useRef<number | null>(null);
+
+  const meta = useStudioStore((s) => s.meta);
+  const current = useStudioStore((s) => s.current);
 
   const mixCfg = useStudioStore((s) => s.mix[track.id]) || { muted: false, gain: 1.0, pan: 0.0 };
   const soloStemId = useStudioStore((s) => s.soloStemId);
@@ -122,6 +127,14 @@ export function StemLane({
     () => audioEngine.buffersVersion
   );
 
+  const labelOf = (sid: string): string =>
+    current?.project.stem_labels?.[sid] ||
+    current?.project.custom_stems?.[sid]?.label ||
+    allActiveStems.find((s) => s.id === sid)?.label ||
+    current?.project.suppressed_stems?.find((s) => s.id === sid)?.label ||
+    meta?.stem_meta[sid]?.label ||
+    sid;
+
   // High-detail min/max waveform envelope computed directly from the decoded 44.1kHz AudioBuffer
   // Recomputed ONLY when zoom (timelineWidth) or decoded audio changes, NOT on playhead frames.
   const hiResWave = useMemo(() => {
@@ -133,8 +146,8 @@ export function StemLane({
 
     const ch0 = buf.getChannelData(0);
     const ch1 = buf.numberOfChannels > 1 ? buf.getChannelData(1) : null;
-    // 1 column per CSS pixel (capped at 16000 columns for ultra-fast redraw)
-    const cols = Math.max(1, Math.min(16000, Math.floor(timelineWidth)));
+    // 1 column per CSS pixel (capped at 24000 columns for ultra-fast redraw at 20x zoom)
+    const cols = Math.max(1, Math.min(24000, Math.floor(timelineWidth)));
     const mins = new Float32Array(cols);
     const maxs = new Float32Array(cols);
     const samplesPerCol = nSamples / cols;
@@ -184,11 +197,12 @@ export function StemLane({
     if (!canvas || durationSec <= 0) return;
     const h = 86;
     const dpr = window.devicePixelRatio || 1;
-    canvas.width = Math.max(1, Math.floor(timelineWidth * dpr));
+    const effDprX = Math.min(dpr, 30000 / Math.max(1, timelineWidth));
+    canvas.width = Math.max(1, Math.floor(timelineWidth * effDprX));
     canvas.height = Math.floor(h * dpr);
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    ctx.scale(dpr, dpr);
+    ctx.scale(effDprX, dpr);
 
     // Background
     ctx.fillStyle = isFineTuning ? "#101b2e" : isDimmed ? "#0a0e16" : "#0d131f";
@@ -258,7 +272,7 @@ export function StemLane({
       ctx.fillRect(x0, 0, Math.max(2, x1 - x0), h);
       ctx.fillStyle = isOut ? "#fca5a5" : "#6ee7b7";
       ctx.font = "10px monospace";
-      ctx.fillText(isOut ? `→ ${p.to_stem}` : `← ${p.from_stem}`, x0 + 4, 12);
+      ctx.fillText(isOut ? `→ ${labelOf(p.to_stem)}` : `← ${labelOf(p.from_stem)}`, x0 + 4, 12);
     }
 
     // Detected dropout windows on the Rescue Target stem
@@ -322,6 +336,11 @@ export function StemLane({
     isFineTuning,
     isRescueTarget,
     rescueScan,
+    allActiveStems,
+    current?.project.stem_labels,
+    current?.project.custom_stems,
+    current?.project.suppressed_stems,
+    meta,
   ]);
 
   const secFromMouse = (e: React.MouseEvent<HTMLCanvasElement>): number => {
@@ -336,14 +355,31 @@ export function StemLane({
   };
 
   const onMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rawSec = secFromMouse(e);
+    const displaySec = dragStartRef.current !== null ? snapTime(rawSec) : rawSec;
+    if (hoverTipRef.current) {
+      const tip = hoverTipRef.current;
+      tip.style.display = "block";
+      tip.style.left = `${Math.min(window.innerWidth - 110, e.clientX + 10)}px`;
+      tip.style.top = `${e.clientY + 18}px`;
+      tip.textContent =
+        dragStartRef.current !== null
+          ? `${formatTime(displaySec)} (${Math.abs(displaySec - dragStartRef.current).toFixed(1)}s)`
+          : formatTime(displaySec);
+    }
     if (dragStartRef.current === null) return;
-    const curSec = snapTime(secFromMouse(e));
-    if (Math.abs(curSec - dragStartRef.current) >= 0.08) {
+    if (Math.abs(displaySec - dragStartRef.current) >= 0.08) {
       setSelection({
         stemId: track.id,
-        startSec: Math.min(dragStartRef.current, curSec),
-        endSec: Math.max(dragStartRef.current, curSec),
+        startSec: Math.min(dragStartRef.current, displaySec),
+        endSec: Math.max(dragStartRef.current, displaySec),
       });
+    }
+  };
+
+  const onMouseLeave = () => {
+    if (hoverTipRef.current) {
+      hoverTipRef.current.style.display = "none";
     }
   };
 
@@ -405,7 +441,7 @@ export function StemLane({
               </span>
             )}
             {isFineTuning ? (
-              <span className="tuning-pill" title="Affected by the open Fine-Tune drawer below">
+              <span className="tuning-pill" title="Affected by Fine-Tune">
                 REFINING
               </span>
             ) : isRescueTarget ? (
@@ -577,7 +613,9 @@ export function StemLane({
           onMouseDown={onMouseDown}
           onMouseMove={onMouseMove}
           onMouseUp={onMouseUp}
+          onMouseLeave={onMouseLeave}
         />
+        <div ref={hoverTipRef} className="cursor-time-tooltip" style={{ display: "none" }} />
       </div>
     </div>
   );

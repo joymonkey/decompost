@@ -52,6 +52,13 @@ def create_app() -> FastAPI:
                     "status": "active",
                     "description": "Re-compose finalized stems with chiptune, electronic, acoustic & custom sample kits.",
                 },
+                {
+                    "id": "karaoke",
+                    "number": 4,
+                    "label": "Karaoke",
+                    "status": "planned",
+                    "description": "Create and play karaoke tracks with synchronized on-screen vocal callouts and audio visualizers (reads Finalized Stems & Vocal Script).",
+                },
             ],
         }
 
