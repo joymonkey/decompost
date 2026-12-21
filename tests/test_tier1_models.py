@@ -1,4 +1,4 @@
-"""Tests for Tier 1 Stem Decompiler upgrades: Mel-Band RoFormer Karaoke, BS-RoFormer SW, Wind extractor & De-Reverb."""
+"""Tests for Tier 1 Song Decomposter upgrades: Mel-Band RoFormer Karaoke, BS-RoFormer SW, Wind extractor & De-Reverb."""
 from __future__ import annotations
 
 import numpy as np

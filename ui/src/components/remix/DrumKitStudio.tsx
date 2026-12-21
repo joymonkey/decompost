@@ -10,6 +10,7 @@ import {
   Upload,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStudioStore } from "../../store/useStudioStore";
 import {
   DrumKitInfo,
   DrumKitMode,
@@ -112,6 +113,8 @@ export function DrumKitStudio({
   const [quantizeDraft, setQuantizeDraft] = useState<number | null>(null);
   const [pendingKitLabel, setPendingKitLabel] = useState<string>("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const pendingSfzImports = useStudioStore((s) => s.pendingSfzImports);
+  const openSfzImportModal = useStudioStore((s) => s.openSfzImportModal);
 
   useEffect(() => {
     if (!isRendering) setPendingKitLabel("");
@@ -307,6 +310,17 @@ export function DrumKitStudio({
             <div className="remix-error-banner">
               <span>{sfError}</span>
               <button className="btn btn-icon" onClick={() => setSfError("")}>✕</button>
+            </div>
+          )}
+
+          {pendingSfzImports.length > 0 && (
+            <div className="sfm-pending-banner">
+              <span>
+                <strong>Essential WAV From Mars</strong> folder detected in <code>soundfonts/sfz/</code> — ready to import.
+              </span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openSfzImportModal}>
+                Import Now
+              </button>
             </div>
           )}
 

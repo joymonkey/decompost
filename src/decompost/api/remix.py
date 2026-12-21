@@ -1,10 +1,11 @@
-"""FastAPI endpoints for DECOMPOST Module 3 (Electronic & Chiptune Re-Composer)."""
+"""FastAPI endpoints for DECOMPOST Module 3 (Song Recomposter)."""
 from __future__ import annotations
 
 import re
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from fastapi.responses import FileResponse, Response
+from pydantic import BaseModel
 
 from ..engine.remix.drum_kits import get_drum_kit
 from ..engine.remix.drum_synth import render_kit_preview_wav
@@ -19,6 +20,7 @@ from ..engine.remix.service import (
     stem_remix_capabilities,
     update_and_render_track,
 )
+from ..engine.remix.sfm_importer import import_sfm_pack, scan_pending_sfm_packs
 from ..engine.remix.sfz import delete_sfz_pack, save_uploaded_sfz_zip
 from ..engine.remix.soundfont import (
     delete_soundfont,
@@ -31,6 +33,35 @@ from ..models.remix import ExportRemixMixRequest, RemixWorkspace, UpdateRemixTra
 from .projects import get_project_dir
 
 router = APIRouter(prefix="/api/projects/{project_id}/remix", tags=["remix"])
+global_remix_router = APIRouter(prefix="/api/remix", tags=["remix"])
+
+
+class ImportEssentialWavRequest(BaseModel):
+    folder_name: str
+    include_drums: bool = True
+    include_percussion: bool = False
+    include_synths: bool = True
+
+
+@global_remix_router.get("/sfz-imports/pending")
+def list_pending_sfz_imports():
+    return {"pending": scan_pending_sfm_packs()}
+
+
+@global_remix_router.post("/sfz-imports/essential-wav")
+def run_essential_wav_import(req: ImportEssentialWavRequest):
+    try:
+        imported = import_sfm_pack(
+            req.folder_name,
+            include_drums=req.include_drums,
+            include_percussion=req.include_percussion,
+            include_synths=req.include_synths,
+        )
+    except FileNotFoundError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+    return {"imported": imported, "pending": scan_pending_sfm_packs()}
 
 
 def _ascii_filename(title: str, suffix: str) -> str:

@@ -12,7 +12,7 @@ from ..config import CUSTOM_STEM_PRESETS, DEREVERB_MODELS, PASS_MODELS, SEPARATI
 from .export import router as export_router
 from .projects import router as projects_router
 from .refine import router as refine_router
-from .remix import router as remix_router
+from .remix import global_remix_router, router as remix_router
 from .score import router as score_router
 
 STATIC_DIST = Path(__file__).resolve().parent.parent / "static_dist"
@@ -34,21 +34,21 @@ def create_app() -> FastAPI:
                 {
                     "id": "stems",
                     "number": 1,
-                    "label": "Stem Decompiler",
+                    "label": "Song Decomposter",
                     "status": "active",
                     "description": "Separate, audition, and surgically refine audio stems.",
                 },
                 {
                     "id": "score",
                     "number": 2,
-                    "label": "Score, Tab & Lyrics",
+                    "label": "Stem Notatifier",
                     "status": "active",
                     "description": "Chords, strumming, Guitar/Bass TAB, MusicXML & vocal scripts (reads Finalized Stems).",
                 },
                 {
                     "id": "remix",
                     "number": 3,
-                    "label": "Electronic Re-Composer",
+                    "label": "Song Recomposter",
                     "status": "active",
                     "description": "Re-compose finalized stems with chiptune, electronic, acoustic & custom sample kits.",
                 },
@@ -67,6 +67,7 @@ def create_app() -> FastAPI:
     app.include_router(export_router)
     app.include_router(score_router)
     app.include_router(remix_router)
+    app.include_router(global_remix_router)
 
     if STATIC_DIST.is_dir() and (STATIC_DIST / "index.html").exists():
         app.mount("/", StaticFiles(directory=str(STATIC_DIST), html=True), name="static")

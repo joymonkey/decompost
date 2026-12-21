@@ -1,1 +1,1 @@
-"""Module 3 — Electronic & Chiptune Re-Composer engine."""
+"""Module 3 — Song Recomposter engine."""

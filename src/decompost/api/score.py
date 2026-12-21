@@ -1,4 +1,4 @@
-"""FastAPI endpoints for DECOMPOST Module 2 (Score, Tab & Lyrics)."""
+"""FastAPI endpoints for DECOMPOST Module 2 (Stem Notatifier)."""
 from __future__ import annotations
 
 import re

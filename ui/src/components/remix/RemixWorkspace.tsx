@@ -83,7 +83,7 @@ export function RemixWorkspace() {
     return (
       <div className="empty-state">
         <Loader2 size={24} className="spin" />
-        <h2>Loading Re-Composer Studio...</h2>
+        <h2>Loading Song Recomposter Studio...</h2>
       </div>
     );
   }
@@ -594,7 +594,7 @@ export function RemixWorkspace() {
                 </button>
               ) : (
                 <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
-                  Open Module 1: Stem Decompiler
+                  Open Module 1: Song Decomposter
                 </button>
               )}
             </div>

@@ -1,52 +1,64 @@
 # DECOMPOST
 
-**Modular Audio Decompilation & Non-Destructive Stem Refinement Studio**
+**Modular Audio Decompilation, Notation & Re-Composition Studio**
 
-DECOMPOST is a local, browser-based DAW workbench for breaking finished music tracks into clean, studio-usable stems — with interactive visual tools to inspect, de-bleed, rescue missing parts, merge/collapse stems, and verify mix accuracy before exporting or passing stems into downstream music tools.
+DECOMPOST is a local, browser-based DAW workbench with three active modules built around a single clean handoff (`finalized/manifest.json`): **decompile** songs into clean stems, **notate** them into playable charts and TABs, and **re-compose** them with synths, drum kits, SoundFonts, and SFZ libraries.
 
 ---
 
 ## Modular Architecture
 
-DECOMPOST is built in phases around a clean handoff manifest (`finalized/manifest.json`):
-
-1. **Module 1 — Stem Decompiler & Refinement Studio *(Active)***  
-   Upload any track, split it into an exact instrument tree, and refine every stem non-destructively while monitoring **Stems Mix**, **Original**, and **Residual (`Original − Σ Stems`)** in real time.
-2. **Module 2 — Score, TAB & Vocal Script *(Active)***  
-   Generate playable guitar chords, TABs, sheet music, and vocal lyric timing from finalized stems.
-3. **Module 3 — Electronic & Chiptune Re-Composer *(Active)***  
-   Re-compose finalized stems with chiptune, electronic, acoustic, and custom sample kits.
+1. **Module 1 — Song Decomposter & Refinement Studio**  
+   Break any finished track into clean, mix-accurate stems with non-destructive inspection, de-bleeding, rescue, and real-time residual verification.
+2. **Module 2 — Stem Notatifier**  
+   Turn finalized stems into playable chord sheets, guitar/bass TABs, and drum notation you can audition in sync and export.
+3. **Module 3 — Song Recomposter**  
+   Re-imagine finalized stems with built-in synths, drum kits, SoundFonts, and SFZ packs while keeping the original song's groove and timing.
 4. **Module 4 — Karaoke *(Planned)***  
-   Create and play karaoke tracks from finalized stems with synchronized on-screen vocal callouts and real-time audio visualizers during playback.
+   Create and play karaoke tracks from finalized stems with synchronized on-screen vocal callouts and live audio visualizers.
 
 ---
 
-## Key Features (Module 1)
+## Modules
 
-### Upload-First Import & Expandable 3-Level Instrument Tree
-- **Instant Upload & Acoustic Scan**: Drop a `.wav`, `.flac`, `.mp3`, `.ogg`, or `.m4a` file to load it in seconds without being forced into a preset upfront.
-- **3-Level Expandable Split Tree**: Start cleanly at the 4 core stems (**Vocals**, **Drums**, **Bass**, **Accompaniment**) with acoustic **`Suggested`** hints, and expand up to 3 levels right in the modal:
-  - **Vocals** → *Lead Vocals* + *Backing Vocals*
-  - **Accompaniment** → *Guitar* + *Piano / Keys* + *Other (Synth/Strings)*
-  - **Other (Synth/Strings)** → *Synth Lead / Plucks* + *Strings / Sustained Pads*
-- **Keep As-Is or Split Immediately**: Choose **Standard (Fast)** (`htdemucs`) or **High Precision (4×)** (`htdemucs_ft`), or click **Keep As-Is (Split Later)** to inspect and split anytime from the track lane.
+### Module 1 — Song Decomposter & Refinement Studio
+*Separate a finished song into clean, studio-usable stems you can trust before learning, exporting, or re-composing.*
 
-### Sample-Accurate Multi-Track DAW Workspace
-- **High-Detail Waveform Zoom & Mel Spectrograms**: Zoomed-in waveforms render directly from the decoded 44.1 kHz WebAudio buffers at 1-pixel min/max envelope resolution; toggle any lane to Mel Spectrogram view to spot frequency bleed visually.
-- **Zero-Latency A/B/C Monitor**: Crossfade instantaneously between **Stems Mix**, **Original**, and **Residual (`Original − Σ Stems`)**, with per-stem Solo, Mute, Volume, and Pan.
-- **Musical Bar Grid & Loop Ruler**: Automatic BPM & downbeat detection with `0.5× / 1× / 2×` tempo multipliers, bar-shift alignment, snap-to-grid, and drag-to-loop ruler.
+- **Upload-First Import & 3-Level Split Tree**: Drop `.wav`, `.flac`, `.mp3`, `.ogg`, or `.m4a` to scan immediately, keep as-is, or expand a 3-level tree (**Vocals** → Lead/Backing, **Accompaniment** → Guitar/Piano/Other, **Other** → Synth Lead/Plucks & Pads/Strings) with acoustic suggestions (`htdemucs`, `htdemucs_ft`, `BS-RoFormer SW`, `Mel-Band RoFormer`).
+- **Sample-Accurate DAW Workspace**: Zoomable 44.1 kHz WebAudio waveforms, Mel spectrograms, automatic BPM/bar grid with loop ruler, and zero-latency **Stems Mix / Original / Residual (`Original − Σ Stems`)** monitoring.
+- **Non-Destructive Refinement Toolkit**: Unified **Inspect** bleed cleanup + sub-split, neural **De-Reverb & De-Echo**, **Guided Stem Rescue** for dropped-out notes, **Wiener Re-Masking** & alternate AI model A/B takes, **Extract Across Song (AI)** via Banquet query separation, time/frequency region reassignment, and full-stem merge with automatic pass collapse.
+- **Visual History & Basic/Advanced Mode**: Interactive SVG signal-flow pipeline diagram with multi-step Undo/Redo, plain-English defaults with engineering sliders toggled in **Advanced** mode, silent-stem auto-pruning, and lossless 24-bit FLAC / 16-bit WAV export plus `finalized/manifest.json` handoff.
 
-### Non-Destructive Stem Refinement Toolkit
-- **Unified Inspect & Sub-Split**: Check mixed-in bleed (*Percussive / Drum Bleed*, *Sub-Bass Bleed*, *Faint Synth / Mid-High Bleed*) and optionally sub-split in one click. Parent bleed is cleaned **before** child masks are computed, all in a single atomic Undo step.
-- **Guided Stem Rescue (`Recover`)**: Automatically detects silent dropout windows (e.g., bass notes that dropped into Strings/Accompaniment), ranks likely donor stems, and pulls the missing harmonics back losslessly.
-- **Wiener Re-Masking & Alternate AI Model A/B Takes (`Fine-Tune`)**: Adjust Mask Sharpness, De-Bleed Gate, and Per-Stem Bias in real time without re-running the GPU, or run alternate models (`htdemucs_ft`, `Kim_Vocal_2`, Mid/Side) into Take B for instant A/B comparison.
-- **Time-Region Reassignment**: Drag across any stem lane to move a time slice (`Full`, `Lows`, `Mids`, or `Highs`) into another stem with smooth crossfades.
-- **Full-Stem Merge, Auto-Collapse & Auto-Pruning**:
-  - Use **Move into…** to combine one stem into another. When all children of a sub-split pass are reunited (e.g., *Backing Vocals → Lead Vocals*), DECOMPOST automatically collapses the pass back to the clean parent stem.
-  - Completely silent stems (such as *Guitar* on a synth-only track) are automatically hidden and folded losslessly into the mix, and can be restored with one click.
-- **Processing History & Visual Pipeline Diagram**: Click **History** in the top bar to view an interactive SVG signal-flow diagram of every split, bleed cleanup, rescue, merge, and region move alongside a chronological edit log with full multi-step Undo/Redo.
-- **Basic / Advanced Mode**: Plain-English presets by default, with full audio-engineering sliders (Hz ranges, Wiener sharpness, stereo pan, cleanup strength) available via the top-right toggle.
-- **Export & Finalize**: Download individual stems or a ZIP bundle in 24-bit FLAC or 16-bit WAV, and lock `finalized/manifest.json` for downstream modules.
+### Module 2 — Stem Notatifier
+*Transform finalized stems into accurate, playable charts and TABs for learning, practicing, and printing.*
+
+- **Chord & Strum Sheets**: Automatic key detection, bar-aligned chord progressions, strum patterns, capo suggestions, chord diagrams, and manual chord/section label overrides.
+- **Guitar & Bass TABs**: Polyphonic (Basic Pitch) and monophonic/lead (TorchCrepe) note transcription with selectable guitar/bass tunings and capo transposition.
+- **Drum Notation**: Multi-piece hit detection (kick, snare, closed/open hi-hat, toms, crash, ride) with **Tight / Standard / Detailed** sensitivity and **Full Kit** vs. **Core 4-Piece** views.
+- **Synced Audition & Export**: Play the isolated stem or full mix in sync with the sheet, and export printable **PDF**, **MusicXML**, or **text (`.txt`)** charts.
+
+### Module 3 — Song Recomposter
+*Swap or blend finalized stems with new drum kits, synthesizers, SoundFonts, and SFZ sample libraries while preserving the song's performance.*
+
+- **Drum Kit Studio**: Replace or blend detected drum hits with **6 built-in kits** (*8-Bit Chiptune, Analog 808, Electronic 909, Synthwave 80s, Acoustic Rock, Lo-Fi*), SoundFont/SFZ drum kits, or custom `kits/` folders — with audition pads, timing feel/quantize, hit sensitivity, kit scope, and real-time dry/wet blend.
+- **Pitched Instrument Studio**: Re-synthesize bass, guitar, keys, pads, or leads with **18 built-in voices**, SoundFonts (`.sf2`/`.sf3`), SFZ libraries, or `kits/instruments/` folders — featuring an interactive audition keyboard & chord pads, octave shift, play styles (*Natural, Staccato, Smooth, 8-Bit Arp*), tone shaping (*brightness, sustain, chorus*), acoustic fit scoring, and real-time dry/wet blend.
+- **SoundFonts (SF2/SF3/SFZ)**: 1-click free starter SoundFonts (*GeneralUser GS*, *MuseScore General*), `.sf2`/`.sf3`/`.zip` upload.
+- **Export**: Download standalone re-composed stems (24-bit WAV), full blended mixes (24-bit WAV), or **Standard MIDI (`.mid`)** files for any pitched stem.
+
+---
+
+## Optional Sample Library: Essential WAV From Mars (Module 3)
+
+Module 3 (**Song Recomposter**) supports built-in procedural kits/instruments, SoundFonts (`.sf2` / `.sf3`), SFZ packs (`.sfz` / `.zip`), and automatic in-place importing for **[Essential WAV From Mars](https://samplesfrommars.com/products/essential-wav-from-mars)** by Samples From Mars (an amazingly thorough and high quality sample collection of classic drum machines and vintage synthesizers).
+
+1. Purchase and download either the **16-bit** or **24-bit** version from [samplesfrommars.com/products/essential-wav-from-mars](https://samplesfrommars.com/products/essential-wav-from-mars). *(Both contain the exact same 9,788 44.1 kHz WAV files — 16-bit is ~35% smaller and audibly indistinguishable in DECOMPOST.)*
+2. Unzip the folder directly into `soundfonts/sfz/` inside your DECOMPOST directory.
+3. Launch or refresh DECOMPOST — a popup will detect the folder automatically and let you import:
+   - **Core Drum Kits** (228 kits across 47 classic drum machines, auto-mapped to GM MIDI with hi-hat choke groups)
+   - **Multi-Sampled Synth Instruments** (171 voices across 24 vintage synths, skipping loops and chord hits)
+   - **Specialty & Percussion-Only Kits** (42 optional kits like TR-727 congas/bongos and 626 percussion)
+
+Now you've got a ridiculous amount of quality instruments at your fingertips!
 
 ---
 
@@ -70,6 +82,7 @@ DECOMPOST builds on the incredible work of the open-source audio ML, DSP, and we
 ### ML Runtime & Audio DSP
 - **[PyTorch](https://pytorch.org/)** & **[TorchAudio](https://pytorch.org/audio/)** (CUDA 12.4 GPU acceleration), **[ONNX Runtime](https://onnxruntime.ai/)**, **[timm](https://github.com/huggingface/pytorch-image-models)**
 - **[Librosa](https://librosa.org/)**, **[SciPy](https://scipy.org/)**, **[NumPy](https://numpy.org/)**, **[SoundFile](https://github.com/bastibe/python-soundfile)** — STFT Wiener re-masking, HPSS/Mid-Side separation, beat/downbeat detection, Mel spectrograms, and 24-bit FLAC / 16-bit WAV I/O.
+- **[tinysoundfont](https://github.com/schellingb/TinySoundFont)** & **[pysfizz / sfizz](https://github.com/sfztools/sfizz)** — C++ offline SoundFont (`.sf2` / `.sf3`) and SFZ sample-instrument rendering for Module 3.
 
 ### Backend & Tooling
 - **[FastAPI](https://fastapi.tiangolo.com/)**, **[Uvicorn](https://www.uvicorn.org/)**, **[Pydantic v2](https://docs.pydantic.dev/)**, **[uv](https://docs.astral.sh/uv/)**, **[pytest](https://docs.pytest.org/)**
@@ -144,6 +157,8 @@ npm --prefix ui run dev
 | `--no-browser` | `false` | Do not auto-open the system browser on startup |
 | `DECOMPOST_PROJECTS_DIR` | `./projects` | Directory where project folders, cached passes, and rendered stems are stored |
 | `DECOMPOST_MODELS_DIR` | `./models` | Directory for downloaded ONNX / UVR vocal separation models |
+| `DECOMPOST_KITS_DIR` | `./kits` | Directory for custom drop-in WAV/FLAC drum kits and sample instruments |
+| `DECOMPOST_SOUNDFONTS_DIR` | `./soundfonts` | Directory for `.sf2`/`.sf3` SoundFonts (`sf2/`) and `.sfz` libraries (`sfz/`) |
 
 ---
 
@@ -152,8 +167,8 @@ npm --prefix ui run dev
 ```text
 decompost/
 ├── src/decompost/
-│   ├── api/            # FastAPI routers (projects, refine, audio streaming, export)
-│   ├── engine/         # Neural separation, Wiener remask, rescue, bleed inspector, rhythm, visuals
+│   ├── api/            # FastAPI routers (projects, refine, export, score, remix)
+│   ├── engine/         # Separation, Wiener remask, rescue, inspect, score/ & remix/ engines
 │   ├── models/         # Pydantic project state, undo snapshots & job manager
 │   ├── static_dist/    # Built React UI (generated by `npm --prefix ui run build`)
 │   ├── cli.py          # Single-process CLI entry point

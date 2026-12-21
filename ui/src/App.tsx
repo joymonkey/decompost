@@ -5,6 +5,7 @@ import { FineTuneDrawer } from "./components/FineTuneDrawer";
 import { HistoryModal } from "./components/HistoryModal";
 import { LibraryModal } from "./components/LibraryModal";
 import { RegionMoveToolbar } from "./components/RegionMoveToolbar";
+import { EssentialWavImportModal } from "./components/remix/EssentialWavImportModal";
 import { RemixWorkspace } from "./components/remix/RemixWorkspace";
 import { ScoreWorkspace } from "./components/score/ScoreWorkspace";
 import { StemInspectModal } from "./components/StemInspectModal";
@@ -127,7 +128,7 @@ export function App() {
               on-screen vocal callouts and live audio visualizers during playback.
             </p>
             <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
-              Back to Stem Decompiler
+              Back to Song Decomposter
             </button>
           </div>
         ) : current ? (
@@ -153,6 +154,7 @@ export function App() {
       <StemInspectModal />
       <FineTuneDrawer />
       <HistoryModal />
+      <EssentialWavImportModal />
     </div>
   );
 }

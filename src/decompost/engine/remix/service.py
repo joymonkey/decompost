@@ -1,4 +1,4 @@
-"""High-level Module 3 (Re-Composer) orchestrator consuming Module 1's FinalizedManifest."""
+"""High-level Module 3 (Song Recomposter) orchestrator consuming Module 1's FinalizedManifest."""
 from __future__ import annotations
 
 import io
@@ -33,6 +33,7 @@ from .pitched_synth import (
     encode_notes_to_midi_bytes,
     render_pitched_track,
 )
+from .sfm_importer import scan_pending_sfm_packs
 from .sfz import list_sfz_packs_payload
 from .soundfont import list_soundfonts_payload, list_starter_soundfonts
 
@@ -300,6 +301,7 @@ def get_remix_workspace_payload(project_dir: Path, state: ProjectState) -> dict:
     instruments = [v.info.to_dict() for v in list_instruments()]
     soundfonts = list_soundfonts_payload() + list_sfz_packs_payload()
     starter_soundfonts = list_starter_soundfonts()
+    pending_sfz_imports = scan_pending_sfm_packs()
     manifest = load_finalized_manifest(project_dir)
     if manifest is None:
         return {
@@ -310,6 +312,7 @@ def get_remix_workspace_payload(project_dir: Path, state: ProjectState) -> dict:
             "instruments": instruments,
             "soundfonts": soundfonts,
             "starter_soundfonts": starter_soundfonts,
+            "pending_sfz_imports": pending_sfz_imports,
             "stems": [],
             "workspace": None,
         }
@@ -351,6 +354,7 @@ def get_remix_workspace_payload(project_dir: Path, state: ProjectState) -> dict:
         "instruments": instruments,
         "soundfonts": soundfonts,
         "starter_soundfonts": starter_soundfonts,
+        "pending_sfz_imports": pending_sfz_imports,
         "stems": stems_out,
         "workspace": ws.model_dump(),
     }

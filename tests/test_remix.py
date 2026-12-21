@@ -1,4 +1,4 @@
-"""Tests for Module 3 (Electronic & Chiptune Re-Composer — Drums v1)."""
+"""Tests for Module 3 (Song Recomposter — Drums v1)."""
 from __future__ import annotations
 
 import io
@@ -1074,3 +1074,177 @@ def test_sfz_zip_upload_include_filter_render_and_delete_fallback(tmp_path: Path
     assert ws_after["workspace"]["tracks"]["accompaniment"]["source_mode"] == "original"
     assert ws_after["workspace"]["tracks"]["drums"]["kit_id"] == "chiptune_8bit"
     assert ws_after["workspace"]["tracks"]["drums"]["source_mode"] == "original"
+
+
+def _write_test_wav(path: Path, freq: float = 220.0, dur: float = 0.25, decay: float = 0.12) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    sr = 22050
+    t = np.arange(int(sr * dur), dtype=np.float32) / sr
+    sig = (0.75 * np.sin(2.0 * np.pi * freq * t) * np.exp(-t / decay)).astype(np.float32)
+    sf.write(str(path), sig, sr, format="WAV", subtype="PCM_16")
+
+
+def test_essential_wav_from_mars_detect_import_index_and_render(tmp_path: Path, monkeypatch):
+    from decompost.engine.remix import sfz as sfz_mod
+
+    sf_root = tmp_path / "soundfonts"
+    sfz_root = sf_root / "sfz"
+    pack_dir = sfz_root / "Essential WAV From Mars - 16bit"
+
+    # 1. Core drum kit (808)
+    kit_dir = pack_dir / "Drums" / "02. Kits" / "808 From Mars" / "01. Clean Kit 01"
+    for fname, freq, dec in (
+        ("BD A 808 Decay C 04.wav", 65.0, 0.14),
+        ("SD C 808 Tone A 05.wav", 210.0, 0.10),
+        ("CH Combo 808.wav", 4200.0, 0.04),
+        ("OH 808 Decay 05.wav", 3800.0, 0.18),
+        ("Tom Hi B 808 08.wav", 180.0, 0.12),
+        ("Tom Low B 808 11.wav", 110.0, 0.14),
+        ("Cym A 808 Decay C 01.wav", 2400.0, 0.20),
+        ("Clap A 808 Tape.wav", 950.0, 0.08),
+    ):
+        _write_test_wav(kit_dir / fname, freq=freq, dur=0.25, decay=dec)
+
+    # 2. Specialty percussion-only kit (727 Congas)
+    perc_dir = pack_dir / "Drums" / "02. Kits" / "727 From Mars" / "04. Congas 1"
+    _write_test_wav(perc_dir / "Conga Hi Mute 727 18.wav", freq=320.0, dur=0.22, decay=0.10)
+    _write_test_wav(perc_dir / "Conga Lo Mute 727 18.wav", freq=190.0, dur=0.22, decay=0.12)
+
+    # 3. Cohesive multi-sampled synth (SH101 Sub Bass, with apostrophe in filename too)
+    synth_dir = pack_dir / "Synths" / "SH101 From Mars" / "Sub Bass"
+    _write_test_wav(synth_dir / "Sub's Bass SH101 C1.wav", freq=65.41, dur=0.5, decay=0.8)
+    _write_test_wav(synth_dir / "Sub's Bass SH101 C2 01.wav", freq=130.81, dur=0.5, decay=0.8)
+    _write_test_wav(synth_dir / "Sub's Bass SH101 C2 02.wav", freq=130.81, dur=0.5, decay=0.7)
+    _write_test_wav(synth_dir / "Sub's Bass SH101 C3.wav", freq=261.63, dur=0.5, decay=0.8)
+
+    # 4. Loop folder that MUST be skipped
+    loop_dir = pack_dir / "Synths" / "SYS100 From Mars" / "SYS100 Loops"
+    _write_test_wav(loop_dir / "Loop SYS100 01 124.wav", freq=220.0, dur=0.5, decay=1.0)
+
+    monkeypatch.setenv("DECOMPOST_PROJECTS_DIR", str(tmp_path / "projects"))
+    monkeypatch.setenv("DECOMPOST_KITS_DIR", str(tmp_path / "kits"))
+    monkeypatch.setenv("DECOMPOST_SOUNDFONTS_DIR", str(sf_root))
+    monkeypatch.setattr(sep_mod, "MODEL_RUNNER_OVERRIDE", _fake_model_runner)
+    monkeypatch.setattr(drums_mod, "DRUM_TRANSCRIBER_OVERRIDE", _fake_drum_hits)
+    monkeypatch.setattr(transcribe_mod, "TRANSCRIBER_OVERRIDE", _fake_pitched_notes)
+
+    client = TestClient(create_app())
+
+    # Before import: list_sfz_packs_payload is empty, pending endpoint detects folder with exact counts
+    assert sfz_mod.list_sfz_packs_payload() == []
+    pend_res = client.get("/api/remix/sfz-imports/pending")
+    assert pend_res.status_code == 200
+    pending = pend_res.json()["pending"]
+    assert len(pending) == 1
+    p_info = pending[0]
+    assert p_info["folder_name"] == "Essential WAV From Mars - 16bit"
+    assert p_info["bit_depth"] == "16-bit"
+    assert p_info["core_drum_kits_count"] == 1
+    assert p_info["percussion_kits_count"] == 1
+    assert p_info["synth_patches_count"] == 1
+
+    # Import core drums + synths (exclude percussion)
+    imp_sfm = client.post(
+        "/api/remix/sfz-imports/essential-wav",
+        json={
+            "folder_name": "Essential WAV From Mars - 16bit",
+            "include_drums": True,
+            "include_percussion": False,
+            "include_synths": True,
+        },
+    )
+    assert imp_sfm.status_code == 200, imp_sfm.text
+    imp_data = imp_sfm.json()
+    assert imp_data["pending"] == []
+    pack = imp_data["imported"]
+    assert pack["drum_count"] == 1
+    assert pack["preset_count"] == 1
+    assert (pack_dir / ".decompost_sfz_index.json").is_file()
+    assert (pack_dir / "sfz_drums").is_dir()
+    assert (pack_dir / "sfz_synths").is_dir()
+
+    kit_id = pack["drums"][0]["id"]
+    synth_id = pack["presets"][0]["id"]
+    assert pack["presets"][0]["family"] == "bass"
+
+    # Import a project & finalize to verify end-to-end workspace + pysfizz audio rendering
+    imp = client.post(
+        "/api/projects/import",
+        files={"file": ("SFM_Test.wav", _make_wav_bytes(duration_sec=2.0), "audio/wav")},
+        data={"preset_id": "quick_4s", "title": "SFM Test"},
+    )
+    assert imp.status_code == 200
+    pid = imp.json()["project_id"]
+    assert _wait_job(client, imp.json()["job"]["job_id"])["status"] == "completed"
+    assert client.post(f"/api/projects/{pid}/finalize").status_code == 200
+
+    ws = client.get(f"/api/projects/{pid}/remix/workspace").json()
+    assert ws["pending_sfz_imports"] == []
+    assert any(k["id"] == kit_id for k in ws["kits"])
+    assert any(p["id"] == synth_id for sf_p in ws["soundfonts"] for p in sf_p["presets"])
+
+    # Render & preview drum kit
+    u_d = client.put(
+        f"/api/projects/{pid}/remix/tracks/drums",
+        json={"source_mode": "recomposed", "kit_id": kit_id},
+    )
+    assert u_d.status_code == 200, u_d.text
+    ren_d = client.get(f"/api/projects/{pid}/remix/audio/rendered/drums")
+    assert ren_d.status_code == 200
+    d_audio, _ = sf.read(io.BytesIO(ren_d.content), dtype="float32")
+    assert d_audio.ndim == 2 and np.all(np.isfinite(d_audio)) and float(np.max(np.abs(d_audio))) > 0.05
+
+    pv_d = client.get(f"/api/projects/{pid}/remix/kits/{kit_id}/preview?piece=groove")
+    assert pv_d.status_code == 200
+    pvd_audio, _ = sf.read(io.BytesIO(pv_d.content), dtype="float32")
+    assert np.all(np.isfinite(pvd_audio)) and float(np.max(np.abs(pvd_audio))) > 0.05
+
+    # Render & preview synth
+    u_b = client.put(
+        f"/api/projects/{pid}/remix/tracks/bass",
+        json={"source_mode": "recomposed", "instrument_id": synth_id},
+    )
+    assert u_b.status_code == 200, u_b.text
+    ren_b = client.get(f"/api/projects/{pid}/remix/audio/rendered/bass")
+    assert ren_b.status_code == 200
+    b_audio, _ = sf.read(io.BytesIO(ren_b.content), dtype="float32")
+    assert b_audio.ndim == 2 and np.all(np.isfinite(b_audio)) and float(np.max(np.abs(b_audio))) > 0.05
+
+    pv_b = client.get(f"/api/projects/{pid}/remix/instruments/{synth_id}/preview?mode=phrase")
+    assert pv_b.status_code == 200
+    pvb_audio, _ = sf.read(io.BytesIO(pv_b.content), dtype="float32")
+    assert np.all(np.isfinite(pvb_audio)) and float(np.max(np.abs(pvb_audio))) > 0.05
+
+    # Fast indexed reload: clearing cache & inspecting must NOT call _create_sfz_synth
+    sfz_mod._clear_cache_for_dir(pack_dir)
+
+    def _boom(*_args, **_kwargs):
+        raise AssertionError("_create_sfz_synth should not be called when index exists")
+
+    monkeypatch.setattr(sfz_mod, "_create_sfz_synth", _boom)
+    reloaded = sfz_mod.inspect_sfz_pack(pack_dir)
+    assert reloaded["drum_count"] == 1 and reloaded["preset_count"] == 1
+
+    # Re-import with percussion enabled -> drum_count == 2
+    monkeypatch.undo()
+    monkeypatch.setenv("DECOMPOST_SOUNDFONTS_DIR", str(sf_root))
+    imp_sfm2 = client.post(
+        "/api/remix/sfz-imports/essential-wav",
+        json={
+            "folder_name": "Essential WAV From Mars - 16bit",
+            "include_drums": True,
+            "include_percussion": True,
+            "include_synths": True,
+        },
+    )
+    assert imp_sfm2.status_code == 200, imp_sfm2.text
+    assert imp_sfm2.json()["imported"]["drum_count"] == 2
+
+    # Verify 1-level double-nested extraction is also detected cleanly
+    nested_dir = sfz_root / "Essential WAV Nested" / "Essential WAV From Mars - 24bit" / "Drums" / "02. Kits" / "909 From Mars" / "01. Clean Kit"
+    _write_test_wav(nested_dir / "BD 909 Clean.wav", freq=70.0)
+    _write_test_wav(nested_dir / "SD 909 Clean.wav", freq=200.0)
+    pend2 = client.get("/api/remix/sfz-imports/pending").json()["pending"]
+    assert len(pend2) == 1
+    assert pend2[0]["folder_name"] == "Essential WAV Nested"
+    assert pend2[0]["core_drum_kits_count"] == 1

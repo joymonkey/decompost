@@ -1,4 +1,4 @@
-"""Pydantic schemas for Module 3 (Electronic & Chiptune Re-Composer) workspaces and API payloads."""
+"""Pydantic schemas for Module 3 (Song Recomposter) workspaces and API payloads."""
 from __future__ import annotations
 
 from pathlib import Path

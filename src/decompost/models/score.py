@@ -1,4 +1,4 @@
-"""Pydantic schemas for Module 2 (Score, Tab & Lyrics) workspaces, sheets, and API payloads."""
+"""Pydantic schemas for Module 2 (Stem Notatifier) workspaces, sheets, and API payloads."""
 from __future__ import annotations
 
 from pathlib import Path

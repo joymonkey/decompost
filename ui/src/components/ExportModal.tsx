@@ -105,7 +105,7 @@ export function ExportModal() {
               <strong>Finalize Stems Contract (Module 2 &amp; 3 Handoff)</strong>
               <p>
                 Locks lossless FLAC stems + rhythm bar grid into <code>finalized/manifest.json</code> so downstream
-                Score/TAB/Lyrics and Electronic Re-Composer modules consume your verified stems.
+                Stem Notatifier and Song Recomposter modules consume your verified stems.
               </p>
               <button className="btn btn-outline" onClick={finalizeStems}>
                 {project.finalized_at ? `Re-Finalize (Locked ${project.finalized_at})` : "Finalize Stems Now"}

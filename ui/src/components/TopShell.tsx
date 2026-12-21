@@ -39,7 +39,7 @@ export function TopShell() {
         </div>
         <div>
           <div className="brand-title">DECOMPOST</div>
-          <div className="brand-sub">Modular Audio Decompilation Studio</div>
+          <div className="brand-sub">Audio Decompilation Playground</div>
         </div>
       </div>
 
@@ -134,7 +134,7 @@ export function TopShell() {
             <button
               className={`btn ${proj.finalized_at ? "btn-finalized" : "btn-outline"}`}
               onClick={finalizeStems}
-              title="Lock finalized stems & write finalized/manifest.json for downstream modules (Score, Re-Composer & Karaoke)"
+              title="Lock finalized stems & write finalized/manifest.json for downstream modules (Stem Notatifier, Song Recomposter & Karaoke)"
             >
               <CheckCircle2 size={15} />
               <span>{proj.finalized_at ? "Stems Finalized" : "Finalize Stems"}</span>

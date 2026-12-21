@@ -606,7 +606,65 @@ def _dir_size_mb(pack_dir: Path) -> float:
 
 
 def inspect_sfz_pack(pack_dir: Path) -> dict:
+    # Fast path: pre-generated index manifest for large imported libraries (e.g. Essential WAV From Mars)
+    index_path = pack_dir / ".decompost_sfz_index.json"
+    if index_path.is_file():
+        st = index_path.stat()
+        idx_cache_key = (str(pack_dir.resolve()), (("index", int(st.st_mtime_ns), int(st.st_size)),))
+        with _CACHE_LOCK:
+            cached = _PACK_CACHE.get(idx_cache_key)
+            if cached is not None:
+                return cached
+        try:
+            import json
+
+            raw = json.loads(index_path.read_text(encoding="utf-8"))
+            if isinstance(raw, dict) and raw.get("schema_version") == 1:
+                resolved_map: dict[str, tuple[str, dict]] = {}
+                raw_fm = raw.get("file_map") if isinstance(raw.get("file_map"), dict) else {}
+                for item_id, entry in raw_fm.items():
+                    if isinstance(entry, list) and len(entry) == 2:
+                        rel_sfz = str(entry[0])
+                        key_map = entry[1] if isinstance(entry[1], dict) else {}
+                        resolved_map[str(item_id)] = (str((pack_dir / rel_sfz).resolve()), dict(key_map))
+                presets_out = list(raw.get("presets") or [])
+                drums_out = list(raw.get("drums") or [])
+                info = {
+                    "slug": str(raw.get("slug") or f"sfz-{_sf_slug(pack_dir.name)}"),
+                    "name": str(raw.get("name") or _display_name(pack_dir.name)),
+                    "filename": str(raw.get("filename") or pack_dir.name),
+                    "format": "sfz",
+                    "size_mb": float(raw.get("size_mb") or 0.0),
+                    "preset_count": int(raw.get("preset_count", len(presets_out))),
+                    "drum_count": int(raw.get("drum_count", len(drums_out))),
+                    "presets": presets_out,
+                    "drums": drums_out,
+                    "_file_map": resolved_map,
+                    "_dir": str(pack_dir),
+                }
+                with _CACHE_LOCK:
+                    _PACK_CACHE[idx_cache_key] = info
+                return info
+        except Exception:
+            pass
+
     all_sfz = _iter_sfz_files(pack_dir)
+    if not all_sfz:
+        # Skip expensive recursive disk-size walk for raw unimported WAV folders
+        return {
+            "slug": f"sfz-{_sf_slug(pack_dir.name)}",
+            "name": _display_name(pack_dir.name),
+            "filename": pack_dir.name,
+            "format": "sfz",
+            "size_mb": 0.0,
+            "preset_count": 0,
+            "drum_count": 0,
+            "presets": [],
+            "drums": [],
+            "_file_map": {},
+            "_dir": str(pack_dir),
+        }
+
     sig_items: list[tuple[str, int, int]] = []
     for fp in all_sfz:
         st = fp.stat()

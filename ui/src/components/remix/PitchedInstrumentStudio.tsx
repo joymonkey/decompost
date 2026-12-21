@@ -14,6 +14,7 @@ import {
   Waves,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
+import { useStudioStore } from "../../store/useStudioStore";
 import {
   DrumSensitivity,
   InstrumentFamily,
@@ -170,6 +171,9 @@ export function PitchedInstrumentStudio({
   const [sustainDraft, setSustainDraft] = useState<number | null>(null);
   const [chorusDraft, setChorusDraft] = useState<number | null>(null);
   const [pendingVoiceLabel, setPendingVoiceLabel] = useState<string>("");
+  const pendingSfzImports = useStudioStore((s) => s.pendingSfzImports);
+  const openSfzImportModal = useStudioStore((s) => s.openSfzImportModal);
+  const sfWithPresets = soundfonts.filter((sf) => sf.preset_count > 0);
 
   useEffect(() => {
     if (!isRendering) setPendingVoiceLabel("");
@@ -194,12 +198,12 @@ export function PitchedInstrumentStudio({
   }, [stem.id, stem.capabilities.default_family]);
 
   useEffect(() => {
-    if (!soundfonts.some((sf) => sf.slug === selectedSfSlug)) {
-      setSelectedSfSlug(soundfonts[0]?.slug || "");
+    if (!sfWithPresets.some((sf) => sf.slug === selectedSfSlug)) {
+      setSelectedSfSlug(sfWithPresets[0]?.slug || "");
     }
-  }, [soundfonts, selectedSfSlug]);
+  }, [sfWithPresets, selectedSfSlug]);
 
-  const allSfPresets: SoundFontPresetInfo[] = soundfonts.flatMap((sf) => sf.presets);
+  const allSfPresets: SoundFontPresetInfo[] = sfWithPresets.flatMap((sf) => sf.presets);
   const activeVoiceId =
     track.instrument_id || stem.capabilities.default_instrument_id || instruments[0]?.id || "rhodes_ep";
   const activeBuiltin = instruments.find((v) => v.id === activeVoiceId);
@@ -208,7 +212,7 @@ export function PitchedInstrumentStudio({
     activeBuiltin || activeSfPreset || instruments[0];
   const hasCustom = instruments.some((v) => v.category === "custom");
 
-  const activeSf = soundfonts.find((sf) => sf.slug === selectedSfSlug) || soundfonts[0] || null;
+  const activeSf = sfWithPresets.find((sf) => sf.slug === selectedSfSlug) || sfWithPresets[0] || null;
   const filteredSfPresets = (activeSf?.presets || []).filter((p) => {
     const q = sfSearch.trim().toLowerCase();
     if (q && !p.name.toLowerCase().includes(q) && !`${p.bank}:${p.program}`.includes(q)) {
@@ -457,7 +461,18 @@ export function PitchedInstrumentStudio({
 
           {sfError && <div className="remix-error-banner"><span>{sfError}</span><button className="btn btn-icon" onClick={() => setSfError("")}>✕</button></div>}
 
-          {soundfonts.length === 0 ? (
+          {pendingSfzImports.length > 0 && (
+            <div className="sfm-pending-banner">
+              <span>
+                <strong>Essential WAV From Mars</strong> folder detected in <code>soundfonts/sfz/</code> — ready to import.
+              </span>
+              <button type="button" className="btn btn-primary btn-sm" onClick={openSfzImportModal}>
+                Import Now
+              </button>
+            </div>
+          )}
+
+          {sfWithPresets.length === 0 ? (
             <div className="remix-sf-empty">
               <div>
                 <h4>Load SoundFonts (.sf2 / .sf3) &amp; SFZ Packs (.zip)</h4>
@@ -511,7 +526,7 @@ export function PitchedInstrumentStudio({
                   onChange={(e) => setSelectedSfSlug(e.target.value)}
                   aria-label="Active SoundFont file"
                 >
-                  {soundfonts.map((sf) => (
+                  {sfWithPresets.map((sf) => (
                     <option key={sf.slug} value={sf.slug}>
                       {sf.format === "sfz" ? "[SFZ] " : ""}{sf.name} ({sf.preset_count} voices{sf.drum_count ? `, ${sf.drum_count} kits` : ""} · {sf.size_mb} MB)
                     </option>

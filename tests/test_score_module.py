@@ -1,4 +1,4 @@
-"""End-to-end tests for DECOMPOST Module 2 (Score, Tab & Lyrics):
+"""End-to-end tests for DECOMPOST Module 2 (Stem Notatifier):
 - Active module registration in /api/meta
 - Strict finalized/manifest.json contract enforcement
 - Chords & Strumming generation, capo/detail/override edits, TXT & PDF exports

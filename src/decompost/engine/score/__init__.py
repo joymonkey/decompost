@@ -1,4 +1,4 @@
-"""Module 2 (Score, Tab & Lyrics) analysis, transcription, rendering, and export package."""
+"""Module 2 (Stem Notatifier) analysis, transcription, rendering, and export package."""
 from .chords import ChordSheetData, analyze_stem_chords, render_chord_sheet_txt
 from .drums import DrumSheetData, build_drum_sheet, detect_drum_hits, get_or_detect_drum_hits, render_ascii_drum_tab
 from .grid import BAR, NOTE_NAMES, ROWS_PER_BEAT, ScoreGrid, detect_key_from_stems

@@ -13,6 +13,7 @@ import {
   MetaPayload,
   MonitorMode,
   PassId,
+  PendingSfzImportInfo,
   PitchTrackingMode,
   PlayStyle,
   ProjectPayload,
@@ -169,7 +170,7 @@ interface StudioStore {
   redo: () => Promise<void>;
   finalizeStems: () => Promise<void>;
 
-  // Module 2: Score, Tab & Lyrics
+  // Module 2: Stem Notatifier
   scoreWorkspace: ScoreWorkspacePayload | null;
   activeSheetId: string | null;
   activeSheet: ScoreSheetDetailPayload | null;
@@ -209,7 +210,7 @@ interface StudioStore {
   playScoreFromSec: (sec: number, stemId: string) => void;
   toggleScorePlay: (stemId: string) => void;
 
-  // Module 3: Electronic & Chiptune Re-Composer
+  // Module 3: Song Recomposter
   remixWorkspace: RemixWorkspacePayload | null;
   remixSelectedStemId: string | null;
   remixPlaying: boolean;
@@ -268,6 +269,38 @@ interface StudioStore {
   uploadSoundFont: (file: File) => Promise<void>;
   downloadStarterSoundFont: (starterId: string) => Promise<void>;
   deleteSoundFont: (slug: string) => Promise<void>;
+  pendingSfzImports: PendingSfzImportInfo[];
+  sfzImportModalOpen: boolean;
+  checkPendingSfzImports: () => Promise<void>;
+  openSfzImportModal: () => void;
+  dismissSfzImportModal: () => void;
+  importEssentialWavPack: (opts: {
+    folder_name: string;
+    include_drums: boolean;
+    include_percussion: boolean;
+    include_synths: boolean;
+  }) => Promise<{ name: string; preset_count: number; drum_count: number }>;
+}
+
+const DISMISSED_SFZ_KEY = "decompost_dismissed_sfz_imports";
+
+function readDismissedSfzFolders(): Set<string> {
+  try {
+    const raw = sessionStorage.getItem(DISMISSED_SFZ_KEY);
+    if (!raw) return new Set();
+    const arr = JSON.parse(raw);
+    return new Set(Array.isArray(arr) ? arr.map(String) : []);
+  } catch {
+    return new Set();
+  }
+}
+
+function writeDismissedSfzFolders(folders: Set<string>): void {
+  try {
+    sessionStorage.setItem(DISMISSED_SFZ_KEY, JSON.stringify(Array.from(folders)));
+  } catch {
+    // ignore storage errors
+  }
 }
 
 let rafHandle: number | null = null;
@@ -383,12 +416,16 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   remixCompareOriginal: false,
   remixRenderingStemId: null,
   remixAudioReady: false,
+  pendingSfzImports: [],
+  sfzImportModalOpen: false,
 
   init: async () => {
     const [metaRes, projRes] = await Promise.all([fetch("/api/meta"), fetch("/api/projects")]);
     const meta: MetaPayload = await metaRes.json();
     const { projects } = await projRes.json();
     set({ meta, projectsList: projects });
+
+    void get().checkPendingSfzImports();
 
     if (projects.length > 0) {
       await get().openProject(projects[0].project_id);
@@ -1212,7 +1249,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   // ---------------------------------------------------------------------------
-  // Module 2: Score, Tab & Lyrics
+  // Module 2: Stem Notatifier
   // ---------------------------------------------------------------------------
 
   loadScoreWorkspace: async () => {
@@ -1416,7 +1453,7 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
   },
 
   // ---------------------------------------------------------------------------
-  // Module 3: Electronic & Chiptune Re-Composer
+  // Module 3: Song Recomposter
   // ---------------------------------------------------------------------------
 
   loadRemixWorkspace: async () => {
@@ -1438,6 +1475,15 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         : (firstSupported || payload.stems[0]?.id || null);
 
     set({ remixWorkspace: payload, remixSelectedStemId: keepSel });
+
+    if (Array.isArray(payload.pending_sfz_imports)) {
+      const dismissed = readDismissedSfzFolders();
+      const shouldOpen = payload.pending_sfz_imports.some((p) => !dismissed.has(p.folder_name));
+      set((state) => ({
+        pendingSfzImports: payload.pending_sfz_imports!,
+        sfzImportModalOpen: state.sfzImportModalOpen || shouldOpen,
+      }));
+    }
 
     if (payload.is_finalized && payload.finalized_at && payload.duration_sec) {
       await remixAudioEngine.loadFinalizedTracks(
@@ -1775,6 +1821,62 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     if (!res.ok) throw new Error(await res.text());
     const payload: RemixWorkspacePayload = await res.json();
     set({ remixWorkspace: payload });
+  },
+
+  checkPendingSfzImports: async () => {
+    try {
+      const res = await fetch("/api/remix/sfz-imports/pending");
+      if (!res.ok) return;
+      const data: { pending?: PendingSfzImportInfo[] } = await res.json();
+      const pending = Array.isArray(data.pending) ? data.pending : [];
+      const dismissed = readDismissedSfzFolders();
+      const hasUndismissed = pending.some((p) => !dismissed.has(p.folder_name));
+      set({
+        pendingSfzImports: pending,
+        sfzImportModalOpen: hasUndismissed,
+      });
+    } catch {
+      // non-fatal startup check
+    }
+  },
+
+  openSfzImportModal: () => set({ sfzImportModalOpen: true }),
+
+  dismissSfzImportModal: () => {
+    const dismissed = readDismissedSfzFolders();
+    for (const p of get().pendingSfzImports) {
+      dismissed.add(p.folder_name);
+    }
+    writeDismissedSfzFolders(dismissed);
+    set({ sfzImportModalOpen: false });
+  },
+
+  importEssentialWavPack: async (opts) => {
+    const res = await fetch("/api/remix/sfz-imports/essential-wav", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(opts),
+    });
+    if (!res.ok) {
+      let msg = await res.text();
+      try {
+        const parsed = JSON.parse(msg);
+        if (parsed?.detail) msg = String(parsed.detail);
+      } catch {
+        // leave raw text
+      }
+      throw new Error(msg);
+    }
+    const data: {
+      imported: { name: string; preset_count: number; drum_count: number };
+      pending: PendingSfzImportInfo[];
+    } = await res.json();
+    const pending = Array.isArray(data.pending) ? data.pending : [];
+    set({ pendingSfzImports: pending });
+    if (get().current && (get().remixWorkspace || get().activeModule === "remix")) {
+      await get().loadRemixWorkspace();
+    }
+    return data.imported;
   },
 }));
 

@@ -339,7 +339,7 @@ export interface RegionSelection {
 }
 
 // ---------------------------------------------------------------------------
-// Module 2: Score, Tab & Lyrics Types
+// Module 2: Stem Notatifier Types
 // ---------------------------------------------------------------------------
 
 export type ScoreFormat = "chords" | "tab" | "drums";
@@ -564,7 +564,7 @@ export interface ScoreSheetDetailPayload {
 }
 
 // ---------------------------------------------------------------------------
-// Module 3: Electronic & Chiptune Re-Composer
+// Module 3: Song Recomposter
 // ---------------------------------------------------------------------------
 
 export type RemixSourceMode = "original" | "recomposed";
@@ -696,6 +696,17 @@ export interface StarterSoundFontInfo {
   installed: boolean;
 }
 
+export interface PendingSfzImportInfo {
+  folder_name: string;
+  display_name: string;
+  bit_depth: string;
+  core_drum_kits_count: number;
+  percussion_kits_count: number;
+  synth_patches_count: number;
+  drum_machines_count: number;
+  synth_machines_count: number;
+}
+
 export interface RemixWorkspacePayload {
   is_finalized: boolean;
   project_id: string;
@@ -708,6 +719,7 @@ export interface RemixWorkspacePayload {
   instruments: InstrumentVoiceInfo[];
   soundfonts: SoundFontFileInfo[];
   starter_soundfonts: StarterSoundFontInfo[];
+  pending_sfz_imports?: PendingSfzImportInfo[];
   stems: RemixStemOption[];
   workspace: RemixWorkspaceData | null;
 }
