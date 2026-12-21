@@ -2,19 +2,23 @@ import { RemixSourceMode } from "../types";
 import { TrackMixSettings } from "./MultiTrackEngine";
 
 /**
- * Sample-accurate WebAudio multi-track playback engine for Module 3 (Electronic & Chiptune Re-Composer).
- * Keeps finalized original stems and re-composed rendered stems loaded side-by-side so switching
- * between Original and Re-Composed (or toggling Compare Original Mix) is instantaneous.
+ * Sample-accurate dual-bus WebAudio multi-track playback engine for Module 3.
+ * Keeps finalized original stems and re-composed rendered stems playing in parallel per track
+ * so dragging the Original <-> Re-Composed blend slider or toggling Compare Original crossfades
+ * smoothly in real time with zero playback restart or audio glitch.
  */
 export class RemixAudioEngine {
   private ctx: AudioContext | null = null;
   private originalBuffers: Map<string, AudioBuffer> = new Map();
   private recomposedBuffers: Map<string, { version: string; buffer: AudioBuffer }> = new Map();
   private previewCache: Map<string, AudioBuffer> = new Map();
-  private trackSources: Map<string, RemixSourceMode> = new Map();
+  private trackBlends: Map<string, number> = new Map();
 
   private loadedKey = "";
-  private activeSources: Map<string, AudioBufferSourceNode> = new Map();
+  private activeSources: AudioBufferSourceNode[] = [];
+  private attachedRecompVersions: Map<string, string> = new Map();
+  private origBlendGains: Map<string, GainNode> = new Map();
+  private recompBlendGains: Map<string, GainNode> = new Map();
   private trackGains: Map<string, GainNode> = new Map();
   private trackPans: Map<string, StereoPannerNode> = new Map();
   private previewSource: AudioBufferSourceNode | null = null;
@@ -95,42 +99,66 @@ export class RemixAudioEngine {
     const decoded = await ctx.decodeAudioData(arr);
     this.recomposedBuffers.set(stemId, { version, buffer: decoded });
 
-    if (this.playing && this.trackSources.get(stemId) === "recomposed" && !this.compareOriginal) {
+    const attachedVer = this.attachedRecompVersions.get(stemId);
+    const blend = this.trackBlends.get(stemId) ?? 0;
+    if (this.playing && attachedVer !== version && blend > 0.005 && !this.compareOriginal) {
       const pos = this.getCurrentTime();
       this.play(pos, this.mixSnapshot, this.soloSnapshot);
+    }
+  }
+
+  public syncTrackBlends(blends: Record<string, number>): void {
+    for (const [sid, raw] of Object.entries(blends)) {
+      const clamped = Math.max(0, Math.min(1, Number.isFinite(raw) ? raw : 0));
+      this.trackBlends.set(sid, clamped);
+    }
+    this.applyBlendGainsNow();
+  }
+
+  public setTrackBlend(stemId: string, blend: number): void {
+    const clamped = Math.max(0, Math.min(1, Number.isFinite(blend) ? blend : 0));
+    this.trackBlends.set(stemId, clamped);
+    if (this.playing) {
+      if (
+        clamped > 0.005 &&
+        !this.compareOriginal &&
+        this.recomposedBuffers.has(stemId) &&
+        !this.recompBlendGains.has(stemId)
+      ) {
+        const pos = this.getCurrentTime();
+        this.play(pos, this.mixSnapshot, this.soloSnapshot);
+        return;
+      }
+      this.applyBlendGainsNow();
     }
   }
 
   public syncTrackSources(sources: Record<string, RemixSourceMode>): void {
-    let changed = false;
+    const blends: Record<string, number> = {};
     for (const [sid, mode] of Object.entries(sources)) {
-      if (this.trackSources.get(sid) !== mode) {
-        this.trackSources.set(sid, mode);
-        changed = true;
+      if (mode === "original") {
+        blends[sid] = 0;
+      } else {
+        const cur = this.trackBlends.get(sid) ?? 0;
+        blends[sid] = cur > 0.005 ? cur : 1;
       }
     }
-    if (changed && this.playing && !this.compareOriginal) {
-      const pos = this.getCurrentTime();
-      this.play(pos, this.mixSnapshot, this.soloSnapshot);
-    }
+    this.syncTrackBlends(blends);
   }
 
   public setTrackSource(stemId: string, mode: RemixSourceMode): void {
-    if (this.trackSources.get(stemId) === mode) return;
-    this.trackSources.set(stemId, mode);
-    if (this.playing && !this.compareOriginal) {
-      const pos = this.getCurrentTime();
-      this.play(pos, this.mixSnapshot, this.soloSnapshot);
+    if (mode === "original") {
+      this.setTrackBlend(stemId, 0);
+    } else {
+      const cur = this.trackBlends.get(stemId) ?? 0;
+      this.setTrackBlend(stemId, cur > 0.005 ? cur : 1);
     }
   }
 
   public setCompareOriginal(compare: boolean): void {
     if (this.compareOriginal === compare) return;
     this.compareOriginal = compare;
-    if (this.playing) {
-      const pos = this.getCurrentTime();
-      this.play(pos, this.mixSnapshot, this.soloSnapshot);
-    }
+    this.applyBlendGainsNow();
   }
 
   public play(
@@ -152,33 +180,46 @@ export class RemixAudioEngine {
     this.playing = true;
 
     for (const [sid, origBuf] of this.originalBuffers.entries()) {
-      const useRecomp =
-        !this.compareOriginal &&
-        this.trackSources.get(sid) === "recomposed" &&
-        this.recomposedBuffers.has(sid);
-      const buf = useRecomp ? this.recomposedBuffers.get(sid)!.buffer : origBuf;
-      if (clampedOffset >= buf.duration - 0.01) continue;
-
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-
-      const g = ctx.createGain();
-      const p = ctx.createStereoPanner();
+      const gTrack = ctx.createGain();
+      const pTrack = ctx.createStereoPanner();
       const cfg = mix[sid] || { muted: false, gain: 1.0, pan: 0.0 };
-      g.gain.value = this.computeEffectiveGain(sid, cfg, soloStemId);
-      p.pan.value = Math.max(-1, Math.min(1, cfg.pan));
+      gTrack.gain.value = this.computeEffectiveGain(sid, cfg, soloStemId);
+      pTrack.pan.value = Math.max(-1, Math.min(1, cfg.pan));
+      gTrack.connect(pTrack).connect(ctx.destination);
+      this.trackGains.set(sid, gTrack);
+      this.trackPans.set(sid, pTrack);
 
-      src.connect(g).connect(p).connect(ctx.destination);
-      src.start(when, clampedOffset);
+      const [origG, recompG] = this.computeBlendGains(sid);
 
-      this.activeSources.set(sid, src);
-      this.trackGains.set(sid, g);
-      this.trackPans.set(sid, p);
+      // Always run Original buffer in parallel for glitch-free crossfading
+      if (clampedOffset < origBuf.duration - 0.01) {
+        const origSrc = ctx.createBufferSource();
+        origSrc.buffer = origBuf;
+        const gOrig = ctx.createGain();
+        gOrig.gain.value = origG;
+        origSrc.connect(gOrig).connect(gTrack);
+        origSrc.start(when, clampedOffset);
+        this.activeSources.push(origSrc);
+        this.origBlendGains.set(sid, gOrig);
+      }
+
+      const recompEntry = this.recomposedBuffers.get(sid);
+      if (recompEntry && clampedOffset < recompEntry.buffer.duration - 0.01) {
+        const recompSrc = ctx.createBufferSource();
+        recompSrc.buffer = recompEntry.buffer;
+        const gRecomp = ctx.createGain();
+        gRecomp.gain.value = recompG;
+        recompSrc.connect(gRecomp).connect(gTrack);
+        recompSrc.start(when, clampedOffset);
+        this.activeSources.push(recompSrc);
+        this.recompBlendGains.set(sid, gRecomp);
+        this.attachedRecompVersions.set(sid, recompEntry.version);
+      }
     }
   }
 
   public stop(): void {
-    for (const src of this.activeSources.values()) {
+    for (const src of this.activeSources) {
       try {
         src.stop();
         src.disconnect();
@@ -186,7 +227,10 @@ export class RemixAudioEngine {
         // already stopped
       }
     }
-    this.activeSources.clear();
+    this.activeSources = [];
+    this.attachedRecompVersions.clear();
+    this.origBlendGains.clear();
+    this.recompBlendGains.clear();
     this.trackGains.clear();
     this.trackPans.clear();
     this.playing = false;
@@ -263,14 +307,46 @@ export class RemixAudioEngine {
     }
   }
 
+  public clearRecomposedBuffers(): void {
+    this.stop();
+    this.recomposedBuffers.clear();
+    for (const sid of this.trackBlends.keys()) {
+      this.trackBlends.set(sid, 0);
+    }
+    this.startOffsetSec = 0;
+    this.compareOriginal = false;
+  }
+
   public clearCache(): void {
     this.stop();
     this.originalBuffers.clear();
     this.recomposedBuffers.clear();
-    this.trackSources.clear();
+    this.trackBlends.clear();
     this.loadedKey = "";
     this.startOffsetSec = 0;
     this.compareOriginal = false;
+  }
+
+  private computeBlendGains(stemId: string): [number, number] {
+    if (this.compareOriginal || !this.recomposedBuffers.has(stemId)) {
+      return [1.0, 0.0];
+    }
+    const b = Math.max(0, Math.min(1, this.trackBlends.get(stemId) ?? 0));
+    if (b <= 0.005) return [1.0, 0.0];
+    if (b >= 0.995) return [0.0, 1.0];
+    return [Math.cos(b * Math.PI * 0.5), Math.sin(b * Math.PI * 0.5)];
+  }
+
+  private applyBlendGainsNow(): void {
+    if (!this.ctx || !this.playing) return;
+    const now = this.ctx.currentTime;
+    for (const sid of this.originalBuffers.keys()) {
+      const [origG, recompG] = this.computeBlendGains(sid);
+      const oNode = this.origBlendGains.get(sid);
+      if (oNode) oNode.gain.setTargetAtTime(origG, now, 0.015);
+      const rNode = this.recompBlendGains.get(sid);
+      if (rNode) rNode.gain.setTargetAtTime(recompG, now, 0.015);
+    }
   }
 
   private computeEffectiveGain(

@@ -723,7 +723,7 @@ def list_drum_kits() -> list[DrumKitBackend]:
     kits_root = get_kits_root()
     if kits_root.is_dir():
         for entry in sorted(kits_root.iterdir()):
-            if not entry.is_dir():
+            if not entry.is_dir() or entry.name.lower() in ("instruments", "soundfonts", "sfz"):
                 continue
             try:
                 sk = SampleFolderDrumKit(entry, fallback=_FALLBACK_KIT)
@@ -731,12 +731,32 @@ def list_drum_kits() -> list[DrumKitBackend]:
                     kits.append(sk)
             except Exception:
                 continue
+    try:
+        from .soundfont import list_soundfont_drum_kits
+
+        kits.extend(list_soundfont_drum_kits())
+    except Exception:
+        pass
+    try:
+        from .sfz import list_sfz_drum_kits
+
+        kits.extend(list_sfz_drum_kits())
+    except Exception:
+        pass
     return kits
 
 
 def get_drum_kit(kit_id: str) -> DrumKitBackend:
     if kit_id in _BUILTIN_BY_ID:
         return _BUILTIN_BY_ID[kit_id]
+    if kit_id.startswith("sf2drum__"):
+        from .soundfont import get_soundfont_drum_kit
+
+        return get_soundfont_drum_kit(kit_id)
+    if kit_id.startswith("sfzdrum__"):
+        from .sfz import get_sfz_drum_kit
+
+        return get_sfz_drum_kit(kit_id)
     for k in list_drum_kits():
         if k.info.id == kit_id:
             return k

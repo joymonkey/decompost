@@ -117,41 +117,45 @@ def render_drum_track(
             last_by_piece[piece] = len(deduped)
             deduped.append(item)
 
-    # 3. Render into main buffer + dedicated open hi-hat buffer (for natural choking)
-    main_buf = np.zeros((n_samples, 2), dtype=np.float32)
-    hh_open_buf = np.zeros((n_samples, 2), dtype=np.float32)
-    choke_samples = max(1, int(round(0.008 * sr)))  # 8 ms fade-out
+    # 3. Render via single-pass C++ stream (SF2/SFZ) or per-hit procedural mixer
+    stream_fn = getattr(kit, "render_hits_stream", None)
+    if callable(stream_fn):
+        mix = stream_fn(deduped, n_samples, sr=sr)
+    else:
+        main_buf = np.zeros((n_samples, 2), dtype=np.float32)
+        hh_open_buf = np.zeros((n_samples, 2), dtype=np.float32)
+        choke_samples = max(1, int(round(0.008 * sr)))  # 8 ms fade-out
 
-    for idx, (t_final, piece, sym, vel) in enumerate(deduped):
-        start = int(round(t_final * sr))
-        if start >= n_samples:
-            continue
-        seed = (idx * 7919 + DRUM_KIT_ORDER.index(piece) * 131 + 17) & 0xFFFFFFFF
-        rng = np.random.default_rng(seed)
-        hit_audio = _ensure_stereo(kit.render_hit(piece, sym, vel, sr=sr, rng=rng))
-        gl, gr = _pan_gains(PIECE_PAN.get(piece, 0.0))
-        hit_audio[:, 0] *= gl
-        hit_audio[:, 1] *= gr
+        for idx, (t_final, piece, sym, vel) in enumerate(deduped):
+            start = int(round(t_final * sr))
+            if start >= n_samples:
+                continue
+            seed = (idx * 7919 + DRUM_KIT_ORDER.index(piece) * 131 + 17) & 0xFFFFFFFF
+            rng = np.random.default_rng(seed)
+            hit_audio = _ensure_stereo(kit.render_hit(piece, sym, vel, sr=sr, rng=rng))
+            gl, gr = _pan_gains(PIECE_PAN.get(piece, 0.0))
+            hit_audio[:, 0] *= gl
+            hit_audio[:, 1] *= gr
 
-        end = min(n_samples, start + len(hit_audio))
-        seg = hit_audio[: end - start]
+            end = min(n_samples, start + len(hit_audio))
+            seg = hit_audio[: end - start]
 
-        if piece == "hihat" and sym == "o":
-            # Replace tail from previous open hi-hat gently before adding new open hit
-            hh_open_buf[start:end] += seg
-        else:
-            if piece == "hihat":
-                # Closed hi-hat chokes any ringing open hi-hat tail
-                fade_end = min(n_samples, start + choke_samples)
-                fade_len = fade_end - start
-                if fade_len > 0:
-                    ramp = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)[:, None]
-                    hh_open_buf[start:fade_end] *= ramp
-                if fade_end < n_samples:
-                    hh_open_buf[fade_end:] = 0.0
-            main_buf[start:end] += seg
+            if piece == "hihat" and sym == "o":
+                # Replace tail from previous open hi-hat gently before adding new open hit
+                hh_open_buf[start:end] += seg
+            else:
+                if piece == "hihat":
+                    # Closed hi-hat chokes any ringing open hi-hat tail
+                    fade_end = min(n_samples, start + choke_samples)
+                    fade_len = fade_end - start
+                    if fade_len > 0:
+                        ramp = np.linspace(1.0, 0.0, fade_len, dtype=np.float32)[:, None]
+                        hh_open_buf[start:fade_end] *= ramp
+                    if fade_end < n_samples:
+                        hh_open_buf[fade_end:] = 0.0
+                main_buf[start:end] += seg
 
-    mix = main_buf + hh_open_buf
+        mix = main_buf + hh_open_buf
 
     # 4. Gentle RMS loudness matching to original drum stem
     if target_rms is not None and target_rms > 1e-5:

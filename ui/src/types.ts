@@ -568,7 +568,13 @@ export interface ScoreSheetDetailPayload {
 // ---------------------------------------------------------------------------
 
 export type RemixSourceMode = "original" | "recomposed";
-export type DrumKitCategory = "chiptune" | "electronic" | "acoustic" | "lofi" | "custom";
+export type RemixCapabilityKind = "drums" | "pitched";
+export type DrumKitCategory = "chiptune" | "electronic" | "acoustic" | "lofi" | "soundfont" | "custom";
+export type InstrumentFamily = "bass" | "pads" | "keys" | "guitar" | "leads";
+export type InstrumentCategory = "chiptune" | "electronic" | "acoustic" | "lofi" | "soundfont" | "custom";
+export type PitchTrackingMode = "auto" | "mono" | "poly";
+export type PlayStyle = "natural" | "staccato" | "smooth" | "arp_8bit";
+export type FitTier = "" | "great" | "fair" | "original_recommended";
 
 export interface DrumKitInfo {
   id: string;
@@ -580,10 +586,28 @@ export interface DrumKitInfo {
   gm_midi_map: Record<string, number>;
 }
 
+export interface InstrumentVoiceInfo {
+  id: string;
+  name: string;
+  family: InstrumentFamily;
+  category: InstrumentCategory;
+  backend: "procedural" | "sample_folder" | "soundfont";
+  description: string;
+  accent_color: string;
+  gm_program: number;
+  default_octave: number;
+  default_chorus: number;
+  monophonic_hint: boolean;
+}
+
 export interface RemixStemCapability {
   supported: boolean;
-  kind: "drums" | null;
+  kind: RemixCapabilityKind | null;
   label: string;
+  default_family?: InstrumentFamily;
+  default_instrument_id?: string;
+  default_tracking?: "mono" | "poly";
+  role_fit_hint?: "great" | "fair" | "original_recommended";
 }
 
 export interface RemixStemOption {
@@ -592,16 +616,29 @@ export interface RemixStemOption {
   role: string;
   color: string;
   has_rendered: boolean;
+  notes_cached?: boolean;
   capabilities: RemixStemCapability;
 }
 
 export interface RemixTrackState {
   stem_id: string;
   source_mode: RemixSourceMode;
+  blend: number;
   kit_id: string;
   quantize_strength: number;
   sensitivity: DrumSensitivity;
   kit_mode: DrumKitMode;
+  instrument_id: string;
+  tracking_mode: PitchTrackingMode;
+  octave_shift: number;
+  play_style: PlayStyle;
+  brightness: number;
+  sustain: number;
+  chorus: number;
+  note_count: number;
+  fit_tier: FitTier;
+  fit_score: number;
+  fit_reason: string;
   gain: number;
   pan: number;
   muted: boolean;
@@ -615,6 +652,50 @@ export interface RemixWorkspaceData {
   tracks: Record<string, RemixTrackState>;
 }
 
+export interface SoundFontPresetInfo {
+  id: string;
+  name: string;
+  soundfont_slug: string;
+  soundfont_name: string;
+  bank: number;
+  program: number;
+  family: InstrumentFamily;
+  gm_group: string;
+  default_octave: number;
+  accent_color: string;
+}
+
+export interface SoundFontDrumInfo {
+  id: string;
+  name: string;
+  soundfont_slug: string;
+  soundfont_name: string;
+  bank: number;
+  program: number;
+}
+
+export interface SoundFontFileInfo {
+  slug: string;
+  name: string;
+  filename: string;
+  format?: "sf2" | "sf3" | "sfz";
+  size_mb: number;
+  preset_count: number;
+  drum_count: number;
+  presets: SoundFontPresetInfo[];
+  drums: SoundFontDrumInfo[];
+}
+
+export interface StarterSoundFontInfo {
+  id: string;
+  name: string;
+  filename: string;
+  size_mb: number;
+  license: string;
+  description: string;
+  installed: boolean;
+}
+
 export interface RemixWorkspacePayload {
   is_finalized: boolean;
   project_id: string;
@@ -624,6 +705,9 @@ export interface RemixWorkspacePayload {
   bpm?: number;
   time_signature?: string;
   kits: DrumKitInfo[];
+  instruments: InstrumentVoiceInfo[];
+  soundfonts: SoundFontFileInfo[];
+  starter_soundfonts: StarterSoundFontInfo[];
   stems: RemixStemOption[];
   workspace: RemixWorkspaceData | null;
 }

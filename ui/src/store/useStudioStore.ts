@@ -13,6 +13,8 @@ import {
   MetaPayload,
   MonitorMode,
   PassId,
+  PitchTrackingMode,
+  PlayStyle,
   ProjectPayload,
   ProjectSummary,
   RegionSelection,
@@ -217,15 +219,24 @@ interface StudioStore {
   remixRenderingStemId: string | null;
   remixAudioReady: boolean;
   loadRemixWorkspace: () => Promise<void>;
+  resetRemixWorkspace: () => Promise<void>;
   selectRemixStem: (stemId: string) => void;
   updateRemixTrack: (
     stemId: string,
     patch: {
       source_mode?: RemixSourceMode;
+      blend?: number;
       kit_id?: string;
       quantize_strength?: number;
       sensitivity?: DrumSensitivity;
       kit_mode?: DrumKitMode;
+      instrument_id?: string;
+      tracking_mode?: PitchTrackingMode;
+      octave_shift?: number;
+      play_style?: PlayStyle;
+      brightness?: number;
+      sustain?: number;
+      chorus?: number;
       gain?: number;
       pan?: number;
       muted?: boolean;
@@ -239,12 +250,29 @@ interface StudioStore {
   toggleRemixMute: (stemId: string) => void;
   setRemixStemGain: (stemId: string, gain: number) => void;
   setRemixStemPan: (stemId: string, pan: number) => void;
+  setRemixStemBlend: (stemId: string, blend: number) => void;
   setRemixCompareOriginal: (on: boolean) => void;
   auditionDrumKit: (kitId: string, piece?: string) => Promise<void>;
+  auditionInstrument: (
+    voiceId: string,
+    opts?: {
+      mode?: "phrase" | "note" | "chord";
+      midi?: number;
+      chord?: string;
+      octaveShift?: number;
+      brightness?: number;
+      sustain?: number;
+      chorus?: number;
+    }
+  ) => Promise<void>;
+  uploadSoundFont: (file: File) => Promise<void>;
+  downloadStarterSoundFont: (starterId: string) => Promise<void>;
+  deleteSoundFont: (slug: string) => Promise<void>;
 }
 
 let rafHandle: number | null = null;
 let remixRafHandle: number | null = null;
+const remixUpdateSeq: Record<string, number> = {};
 
 function startPlayheadLoop(set: (partial: Partial<StudioStore>) => void, get: () => StudioStore) {
   if (rafHandle !== null) cancelAnimationFrame(rafHandle);
@@ -293,7 +321,7 @@ const remixPersistTimers: Record<string, ReturnType<typeof setTimeout>> = {};
 function scheduleRemixMixPersist(
   projectId: string,
   stemId: string,
-  patch: { gain?: number; pan?: number; muted?: boolean }
+  patch: { gain?: number; pan?: number; muted?: boolean; blend?: number; source_mode?: RemixSourceMode }
 ) {
   const key = `${projectId}::${stemId}`;
   if (remixPersistTimers[key]) clearTimeout(remixPersistTimers[key]);
@@ -1419,11 +1447,11 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
         payload.duration_sec
       );
       if (payload.workspace) {
-        const sources: Record<string, RemixSourceMode> = {};
+        const blends: Record<string, number> = {};
         for (const [sid, tr] of Object.entries(payload.workspace.tracks)) {
-          sources[sid] = tr.source_mode;
+          blends[sid] = tr.source_mode === "original" ? 0 : (tr.blend > 0.005 ? tr.blend : 1);
         }
-        remixAudioEngine.syncTrackSources(sources);
+        remixAudioEngine.syncTrackBlends(blends);
         await Promise.all(
           payload.stems
             .filter((s) => s.has_rendered && payload.workspace!.tracks[s.id]?.rendered_version)
@@ -1445,6 +1473,33 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
 
   selectRemixStem: (stemId: string) => set({ remixSelectedStemId: stemId }),
 
+  resetRemixWorkspace: async () => {
+    const cur = get().current;
+    if (!cur) return;
+    const pid = cur.project.project_id;
+    const res = await fetch(`/api/projects/${encodeURIComponent(pid)}/remix/reset`, {
+      method: "POST",
+    });
+    if (!res.ok) throw new Error(await res.text());
+    const payload: RemixWorkspacePayload = await res.json();
+    remixAudioEngine.clearRecomposedBuffers();
+    if (payload.workspace) {
+      const blends: Record<string, number> = {};
+      for (const [sid, tr] of Object.entries(payload.workspace.tracks)) {
+        blends[sid] = tr.source_mode === "original" ? 0 : (tr.blend > 0.005 ? tr.blend : 1);
+      }
+      remixAudioEngine.syncTrackBlends(blends);
+    }
+    set({
+      remixWorkspace: payload,
+      remixPlaying: false,
+      remixPlayheadSec: 0,
+      remixSoloStemId: null,
+      remixCompareOriginal: false,
+      remixRenderingStemId: null,
+    });
+  },
+
   updateRemixTrack: async (stemId, patch) => {
     const cur = get().current;
     const ws = get().remixWorkspace;
@@ -1457,14 +1512,26 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       Boolean(existingStem?.capabilities.supported) &&
       (Boolean(patch.force_render) ||
         patch.kit_id !== undefined ||
+        patch.instrument_id !== undefined ||
+        patch.tracking_mode !== undefined ||
+        patch.octave_shift !== undefined ||
+        patch.play_style !== undefined ||
+        patch.brightness !== undefined ||
+        patch.sustain !== undefined ||
+        patch.chorus !== undefined ||
         patch.quantize_strength !== undefined ||
         patch.sensitivity !== undefined ||
         patch.kit_mode !== undefined ||
         (patch.source_mode === "recomposed" && !existingStem?.has_rendered));
 
-    if (patch.source_mode && (!willProbablyRender || patch.source_mode === "original")) {
+    if (patch.blend !== undefined && (!willProbablyRender || patch.blend <= 0.01)) {
+      remixAudioEngine.setTrackBlend(stemId, patch.blend);
+    } else if (patch.source_mode && (!willProbablyRender || patch.source_mode === "original")) {
       remixAudioEngine.setTrackSource(stemId, patch.source_mode);
     }
+
+    const seq = (remixUpdateSeq[stemId] || 0) + 1;
+    remixUpdateSeq[stemId] = seq;
 
     if (willProbablyRender) {
       set({ remixRenderingStemId: stemId });
@@ -1480,18 +1547,22 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       );
       if (!res.ok) throw new Error(await res.text());
       const updated: RemixWorkspacePayload = await res.json();
+      if (remixUpdateSeq[stemId] !== seq) return;
       set({ remixWorkspace: updated });
 
       const tr = updated.workspace?.tracks[stemId];
       if (tr) {
+        const effBlend = tr.source_mode === "original" ? 0 : (tr.blend > 0.005 ? tr.blend : 1);
+        remixAudioEngine.setTrackBlend(stemId, effBlend);
         if (tr.rendered_version) {
           await remixAudioEngine.loadRenderedTrack(pid, stemId, tr.rendered_version);
         }
-        remixAudioEngine.setTrackSource(stemId, tr.source_mode);
+        if (remixUpdateSeq[stemId] !== seq) return;
+        remixAudioEngine.setTrackBlend(stemId, effBlend);
         remixAudioEngine.updateMix(buildRemixMixMap(updated), get().remixSoloStemId);
       }
     } finally {
-      if (get().remixRenderingStemId === stemId) {
+      if (remixUpdateSeq[stemId] === seq && get().remixRenderingStemId === stemId) {
         set({ remixRenderingStemId: null });
       }
     }
@@ -1596,6 +1667,37 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
     scheduleRemixMixPersist(cur.project.project_id, stemId, { pan: clamped });
   },
 
+  setRemixStemBlend: (stemId: string, blend: number) => {
+    const cur = get().current;
+    const ws = get().remixWorkspace;
+    if (!cur || !ws?.workspace?.tracks[stemId]) return;
+    const tr = ws.workspace.tracks[stemId];
+    const stem = ws.stems.find((s) => s.id === stemId);
+    const clamped = Math.max(0, Math.min(1, blend));
+    const normBlend = clamped <= 0.01 ? 0 : clamped;
+    const nextMode: RemixSourceMode = normBlend > 0.01 ? "recomposed" : "original";
+    const nextWs: RemixWorkspacePayload = {
+      ...ws,
+      workspace: {
+        ...ws.workspace,
+        tracks: {
+          ...ws.workspace.tracks,
+          [stemId]: { ...tr, blend: normBlend, source_mode: nextMode },
+        },
+      },
+    };
+    set({ remixWorkspace: nextWs });
+    remixAudioEngine.setTrackBlend(stemId, normBlend);
+    if (stem?.has_rendered) {
+      scheduleRemixMixPersist(cur.project.project_id, stemId, {
+        blend: normBlend,
+        source_mode: nextMode,
+      });
+    } else if (normBlend > 0.01) {
+      void get().updateRemixTrack(stemId, { blend: normBlend, source_mode: "recomposed" });
+    }
+  },
+
   setRemixCompareOriginal: (on: boolean) => {
     set({ remixCompareOriginal: on });
     remixAudioEngine.setCompareOriginal(on);
@@ -1610,6 +1712,69 @@ export const useStudioStore = create<StudioStore>((set, get) => ({
       120;
     const url = `/api/projects/${encodeURIComponent(cur.project.project_id)}/remix/kits/${encodeURIComponent(kitId)}/preview?piece=${encodeURIComponent(piece)}&bpm=${encodeURIComponent(String(Math.round(bpm)))}`;
     await remixAudioEngine.playOneShot(url, piece === "groove");
+  },
+
+  auditionInstrument: async (voiceId, opts) => {
+    const cur = get().current;
+    if (!cur) return;
+    const mode = opts?.mode || "phrase";
+    const bpm =
+      get().remixWorkspace?.bpm ||
+      (cur.project.rhythm.raw_bpm * (cur.project.rhythm.bpm_multiplier || 1)) ||
+      120;
+    const qs = new URLSearchParams({
+      mode,
+      bpm: String(Math.round(bpm)),
+    });
+    if (opts?.midi !== undefined) qs.set("midi", String(opts.midi));
+    if (opts?.chord) qs.set("chord", opts.chord);
+    if (opts?.octaveShift !== undefined) qs.set("octave_shift", String(opts.octaveShift));
+    if (opts?.brightness !== undefined) qs.set("brightness", String(opts.brightness));
+    if (opts?.sustain !== undefined) qs.set("sustain", String(opts.sustain));
+    if (opts?.chorus !== undefined) qs.set("chorus", String(opts.chorus));
+    const url = `/api/projects/${encodeURIComponent(cur.project.project_id)}/remix/instruments/${encodeURIComponent(voiceId)}/preview?${qs.toString()}`;
+    await remixAudioEngine.playOneShot(url, mode === "phrase");
+  },
+
+  uploadSoundFont: async (file: File) => {
+    const cur = get().current;
+    if (!cur) return;
+    const pid = cur.project.project_id;
+    const form = new FormData();
+    form.append("file", file);
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(pid)}/remix/soundfonts/upload`,
+      { method: "POST", body: form }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    const payload: RemixWorkspacePayload = await res.json();
+    set({ remixWorkspace: payload });
+  },
+
+  downloadStarterSoundFont: async (starterId: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    const pid = cur.project.project_id;
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(pid)}/remix/soundfonts/download/${encodeURIComponent(starterId)}`,
+      { method: "POST" }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    const payload: RemixWorkspacePayload = await res.json();
+    set({ remixWorkspace: payload });
+  },
+
+  deleteSoundFont: async (slug: string) => {
+    const cur = get().current;
+    if (!cur) return;
+    const pid = cur.project.project_id;
+    const res = await fetch(
+      `/api/projects/${encodeURIComponent(pid)}/remix/soundfonts/${encodeURIComponent(slug)}`,
+      { method: "DELETE" }
+    );
+    if (!res.ok) throw new Error(await res.text());
+    const payload: RemixWorkspacePayload = await res.json();
+    set({ remixWorkspace: payload });
   },
 }));
 

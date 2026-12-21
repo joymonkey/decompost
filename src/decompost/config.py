@@ -9,6 +9,9 @@ SR = 44100
 PROJECTS_DIR = Path(os.environ.get("DECOMPOST_PROJECTS_DIR", os.path.join(os.getcwd(), "projects"))).resolve()
 MODELS_DIR = Path(os.environ.get("DECOMPOST_MODELS_DIR", os.path.join(os.getcwd(), "models"))).resolve()
 KITS_DIR = Path(os.environ.get("DECOMPOST_KITS_DIR", os.path.join(os.getcwd(), "kits"))).resolve()
+SOUNDFONTS_DIR = Path(
+    os.environ.get("DECOMPOST_SOUNDFONTS_DIR", os.path.join(os.getcwd(), "soundfonts"))
+).resolve()
 
 AUDIO_EXTENSIONS = {".wav", ".flac", ".mp3", ".ogg", ".m4a"}
 

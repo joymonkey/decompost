@@ -2,10 +2,10 @@ import {
   CheckCircle2,
   Download,
   Drum,
-  FolderPlus,
   Loader2,
   Pause,
   Play,
+  RotateCcw,
   Sliders,
   Sparkles,
   Square,
@@ -14,37 +14,13 @@ import {
 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { useStudioStore } from "../../store/useStudioStore";
-import { DrumKitMode, DrumSensitivity } from "../../types";
+import { DrumKitStudio } from "./DrumKitStudio";
+import { PitchedInstrumentStudio } from "./PitchedInstrumentStudio";
 
 function fmtSec(sec: number): string {
   const s = Math.max(0, Math.floor(sec));
   return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")}`;
 }
-
-const CATEGORY_LABELS: Record<string, string> = {
-  chiptune: "Chiptune",
-  electronic: "Electronic",
-  acoustic: "Acoustic",
-  lofi: "Lo-Fi",
-  custom: "Custom Folder",
-};
-
-const TIMING_PRESETS: { label: string; value: number; hint: string }[] = [
-  { label: "Original Feel", value: 0.0, hint: "Keep exact detected timing & human groove" },
-  { label: "Tight", value: 0.55, hint: "Pull hits halfway toward the 16th-note bar grid" },
-  { label: "Grid-Locked", value: 1.0, hint: "Snap every hit strictly to the 16th-note grid" },
-];
-
-const AUDITION_PADS: { piece: string; label: string; sub: string }[] = [
-  { piece: "kick", label: "Kick", sub: "BD" },
-  { piece: "snare", label: "Snare", sub: "SD" },
-  { piece: "hihat", label: "Closed HH", sub: "HH" },
-  { piece: "hihat_open", label: "Open HH", sub: "OH" },
-  { piece: "tom_high", label: "High Tom", sub: "T1" },
-  { piece: "tom_floor", label: "Floor Tom", sub: "FT" },
-  { piece: "crash", label: "Crash", sub: "CC" },
-  { piece: "ride", label: "Ride", sub: "RD" },
-];
 
 export function RemixWorkspace() {
   const current = useStudioStore((s) => s.current);
@@ -60,6 +36,7 @@ export function RemixWorkspace() {
 
   const setLibraryOpen = useStudioStore((s) => s.setLibraryOpen);
   const loadRemixWorkspace = useStudioStore((s) => s.loadRemixWorkspace);
+  const resetRemixWorkspace = useStudioStore((s) => s.resetRemixWorkspace);
   const finalizeStems = useStudioStore((s) => s.finalizeStems);
   const selectRemixStem = useStudioStore((s) => s.selectRemixStem);
   const updateRemixTrack = useStudioStore((s) => s.updateRemixTrack);
@@ -70,14 +47,19 @@ export function RemixWorkspace() {
   const toggleRemixMute = useStudioStore((s) => s.toggleRemixMute);
   const setRemixStemGain = useStudioStore((s) => s.setRemixStemGain);
   const setRemixStemPan = useStudioStore((s) => s.setRemixStemPan);
+  const setRemixStemBlend = useStudioStore((s) => s.setRemixStemBlend);
   const setRemixCompareOriginal = useStudioStore((s) => s.setRemixCompareOriginal);
   const auditionDrumKit = useStudioStore((s) => s.auditionDrumKit);
+  const auditionInstrument = useStudioStore((s) => s.auditionInstrument);
+  const uploadSoundFont = useStudioStore((s) => s.uploadSoundFont);
+  const downloadStarterSoundFont = useStudioStore((s) => s.downloadStarterSoundFont);
+  const deleteSoundFont = useStudioStore((s) => s.deleteSoundFont);
   const setActiveModule = useStudioStore((s) => s.setActiveModule);
 
   const [exportingMix, setExportingMix] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const [errorMsg, setErrorMsg] = useState("");
-  const [activePad, setActivePad] = useState<string | null>(null);
-  const [quantizeDraft, setQuantizeDraft] = useState<number | null>(null);
+  const [blendDrafts, setBlendDrafts] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (current && !ws) {
@@ -137,10 +119,7 @@ export function RemixWorkspace() {
     ws.stems[0] ||
     null;
   const selectedTrack = selectedStem ? ws.workspace.tracks[selectedStem.id] : null;
-  const supportedDrumStems = ws.stems.filter((s) => s.capabilities.supported);
-  const activeKitId = selectedTrack?.kit_id || ws.kits[0]?.id || "chiptune_8bit";
-  const activeKit = ws.kits.find((k) => k.id === activeKitId) || ws.kits[0];
-  const currentQuantize = quantizeDraft ?? selectedTrack?.quantize_strength ?? 0;
+  const supportedDrumStems = ws.stems.filter((s) => s.capabilities.kind === "drums");
 
   const safeUpdate = async (stemId: string, patch: Parameters<typeof updateRemixTrack>[1]) => {
     setErrorMsg("");
@@ -156,15 +135,17 @@ export function RemixWorkspace() {
     setExportingMix(true);
     setErrorMsg("");
     try {
-      const overrides: Record<string, { muted: boolean; gain: number; pan: number; source_mode: string }> = {};
+      const overrides: Record<string, { muted: boolean; gain: number; pan: number; source_mode: string; blend: number }> = {};
       for (const s of ws.stems) {
         const tr = ws.workspace.tracks[s.id];
         if (!tr) continue;
+        const effBlend = compareOriginal ? 0 : (tr.source_mode === "original" ? 0 : (tr.blend > 0.005 ? tr.blend : 1));
         overrides[s.id] = {
           muted: tr.muted,
           gain: tr.gain,
           pan: tr.pan,
-          source_mode: compareOriginal ? "original" : tr.source_mode,
+          source_mode: effBlend > 0.01 ? "recomposed" : "original",
+          blend: effBlend,
         };
       }
       const res = await fetch(
@@ -190,12 +171,20 @@ export function RemixWorkspace() {
     }
   };
 
-  const triggerPad = (piece: string) => {
-    setActivePad(piece);
-    void auditionDrumKit(activeKitId, piece);
-    window.setTimeout(() => {
-      setActivePad((prev) => (prev === piece ? null : prev));
-    }, 150);
+  const handleResetAll = async () => {
+    const ok = window.confirm(
+      "Reset all re-composed stems, voices, and mixer levels back to Original?"
+    );
+    if (!ok) return;
+    setResetting(true);
+    setErrorMsg("");
+    try {
+      await resetRemixWorkspace();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setResetting(false);
+    }
   };
 
   return (
@@ -260,6 +249,18 @@ export function RemixWorkspace() {
             </a>
           )}
 
+          {selectedStem?.capabilities.kind === "pitched" && selectedStem.has_rendered && (
+            <a
+              className="btn btn-outline"
+              href={`/api/projects/${encodeURIComponent(current.project.project_id)}/remix/export/midi/${encodeURIComponent(selectedStem.id)}.mid`}
+              download
+              title={`Download ${selectedStem.label} as Standard MIDI (.mid) with your current quantize, octave & play style`}
+            >
+              <Download size={14} />
+              <span>Export MIDI (.mid)</span>
+            </a>
+          )}
+
           <button
             className="btn btn-primary"
             onClick={() => void handleExportMix()}
@@ -288,6 +289,15 @@ export function RemixWorkspace() {
               <h3>Stem Mixer</h3>
               <p>Blend original stems with your re-composed instruments in real time.</p>
             </div>
+            <button
+              className="btn btn-outline remix-reset-btn"
+              onClick={() => void handleResetAll()}
+              disabled={resetting}
+              title="Delete all rendered re-composed stems and reset mixer levels back to Original"
+            >
+              {resetting ? <Loader2 size={13} className="spin" /> : <RotateCcw size={13} />}
+              <span>Reset All</span>
+            </button>
           </div>
 
           <div className="remix-track-list">
@@ -296,43 +306,151 @@ export function RemixWorkspace() {
               if (!tr) return null;
               const isSelected = selectedStem?.id === stem.id;
               const isSolo = soloStemId === stem.id;
+              const isDimmed = tr.muted || (soloStemId !== null && !isSolo);
               const isRendering = renderingStemId === stem.id;
-              const isRecomp = tr.source_mode === "recomposed";
+              const effBlend =
+                blendDrafts[stem.id] !== undefined
+                  ? blendDrafts[stem.id]
+                  : tr.source_mode === "original"
+                  ? 0
+                  : tr.blend > 0.005
+                  ? tr.blend
+                  : 1;
+              const isRecomp = effBlend > 0.01;
+              const wetPct = Math.round(effBlend * 100);
+              const fitTier = tr.fit_tier;
+              const roleHint = stem.capabilities.role_fit_hint;
 
               return (
                 <div
                   key={stem.id}
-                  className={`remix-track-row ${isSelected ? "selected" : ""} ${stem.capabilities.supported ? "supported" : ""}`}
+                  className={`remix-track-row ${isSelected ? "selected" : ""} ${isSolo ? "is-solo" : ""} ${isDimmed ? "is-dimmed" : ""} ${stem.capabilities.supported ? "supported" : ""}`}
                   onClick={() => selectRemixStem(stem.id)}
                 >
                   <div className="remix-track-top">
                     <div className="remix-track-title">
                       <span className="stem-dot" style={{ background: stem.color }} />
                       <span className="remix-track-name">{stem.label}</span>
+                      {isSolo && <span className="remix-solo-pill">SOLO</span>}
+                      {fitTier === "great" && (
+                        <span className="remix-fit-badge fit-great" title={tr.fit_reason || "Strong fit"}>
+                          Great Fit
+                        </span>
+                      )}
+                      {fitTier === "fair" && (
+                        <span className="remix-fit-badge fit-fair" title={tr.fit_reason || "Moderate fit"}>
+                          Fair Fit
+                        </span>
+                      )}
+                      {fitTier === "original_recommended" && (
+                        <span className="remix-fit-badge fit-orig" title={tr.fit_reason || "Best kept Original or lightly blended"}>
+                          Best Original
+                        </span>
+                      )}
+                      {!fitTier && roleHint === "original_recommended" && (
+                        <span
+                          className="remix-fit-badge fit-hint"
+                          title="Vocals and FX often sound best Original or lightly blended"
+                        >
+                          Best Original
+                        </span>
+                      )}
+                      {!fitTier && roleHint === "fair" && (
+                        <span
+                          className="remix-fit-badge fit-hint"
+                          title="Blended/ambient stems often work nicely partially blended with Original"
+                        >
+                          Try Blend
+                        </span>
+                      )}
                       {isRendering && <Loader2 size={13} className="spin remix-inline-spin" />}
                     </div>
 
                     {stem.capabilities.supported ? (
                       <div
-                        className="remix-source-toggle"
+                        className="remix-blend-control"
                         onClick={(e) => e.stopPropagation()}
                         role="group"
-                        aria-label={`${stem.label} audio source`}
+                        aria-label={`${stem.label} original to re-composed blend`}
                       >
                         <button
                           className={!isRecomp ? "active" : ""}
-                          onClick={() => void safeUpdate(stem.id, { source_mode: "original" })}
+                          onClick={() => {
+                            setBlendDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[stem.id];
+                              return next;
+                            });
+                            void safeUpdate(stem.id, { source_mode: "original", blend: 0 });
+                          }}
+                          title="100% Original stem"
                         >
-                          Original
+                          Orig
                         </button>
+                        <input
+                          type="range"
+                          className="remix-blend-slider"
+                          min={0}
+                          max={1}
+                          step={0.05}
+                          value={effBlend}
+                          aria-label={`${stem.label} blend`}
+                          title={`Blend: ${wetPct}% Re-Composed / ${100 - wetPct}% Original`}
+                          style={{
+                            ["--blend-pct" as string]: `${wetPct}%`,
+                          }}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (stem.has_rendered) {
+                              setRemixStemBlend(stem.id, val);
+                            } else {
+                              setBlendDrafts((prev) => ({ ...prev, [stem.id]: val }));
+                            }
+                          }}
+                          onMouseUp={() => {
+                            if (blendDrafts[stem.id] !== undefined) {
+                              const val = blendDrafts[stem.id];
+                              setBlendDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[stem.id];
+                                return next;
+                              });
+                              if (val > 0.01) {
+                                selectRemixStem(stem.id);
+                                void safeUpdate(stem.id, { blend: val, source_mode: "recomposed" });
+                              }
+                            }
+                          }}
+                          onTouchEnd={() => {
+                            if (blendDrafts[stem.id] !== undefined) {
+                              const val = blendDrafts[stem.id];
+                              setBlendDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[stem.id];
+                                return next;
+                              });
+                              if (val > 0.01) {
+                                selectRemixStem(stem.id);
+                                void safeUpdate(stem.id, { blend: val, source_mode: "recomposed" });
+                              }
+                            }
+                          }}
+                        />
                         <button
                           className={isRecomp ? "active recomp" : ""}
                           onClick={() => {
+                            setBlendDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next[stem.id];
+                              return next;
+                            });
                             selectRemixStem(stem.id);
-                            void safeUpdate(stem.id, { source_mode: "recomposed" });
+                            void safeUpdate(stem.id, { source_mode: "recomposed", blend: 1 });
                           }}
+                          title="100% Re-Composed stem"
                         >
-                          <Sparkles size={11} /> Re-Composed
+                          <Sparkles size={10} />
+                          <span>{wetPct > 0 && wetPct < 100 ? `${wetPct}%` : "Re-Comp"}</span>
                         </button>
                       </div>
                     ) : (
@@ -344,14 +462,16 @@ export function RemixWorkspace() {
                     <button
                       className={`mini-btn solo ${isSolo ? "active" : ""}`}
                       onClick={() => toggleRemixSolo(stem.id)}
-                      title="Solo stem"
+                      title={isSolo ? "Disable solo" : "Solo stem"}
+                      aria-pressed={isSolo}
                     >
                       S
                     </button>
                     <button
                       className={`mini-btn mute ${tr.muted ? "active" : ""}`}
                       onClick={() => toggleRemixMute(stem.id)}
-                      title="Mute stem"
+                      title={tr.muted ? "Unmute stem" : "Mute stem"}
+                      aria-pressed={tr.muted}
                     >
                       {tr.muted ? <VolumeX size={12} /> : <Volume2 size={12} />}
                     </button>
@@ -389,11 +509,32 @@ export function RemixWorkspace() {
 
                   {stem.capabilities.supported && tr.rendered_version && (
                     <div className="remix-track-sub">
-                      <span>
-                        Kit:{" "}
-                        <strong>{ws.kits.find((k) => k.id === tr.kit_id)?.name || tr.kit_id}</strong>
-                      </span>
-                      <span>· {tr.hit_count} hits</span>
+                      {stem.capabilities.kind === "pitched" ? (
+                        <>
+                          <span>
+                            Voice:{" "}
+                            <strong>
+                              {ws.instruments.find((v) => v.id === tr.instrument_id)?.name ||
+                                ws.soundfonts
+                                  .flatMap((sf) => sf.presets)
+                                  .find((p) => p.id === tr.instrument_id)?.name ||
+                                tr.instrument_id}
+                            </strong>
+                          </span>
+                          <span>· {tr.note_count} notes</span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            Kit:{" "}
+                            <strong>{ws.kits.find((k) => k.id === tr.kit_id)?.name || tr.kit_id}</strong>
+                          </span>
+                          <span>· {tr.hit_count} hits</span>
+                        </>
+                      )}
+                      {isRecomp && wetPct > 0 && wetPct < 100 && (
+                        <span>· {wetPct}% Wet</span>
+                      )}
                       {compareOriginal && isRecomp && (
                         <span className="remix-bypass-pill">Bypassed (Compare Original)</span>
                       )}
@@ -405,252 +546,55 @@ export function RemixWorkspace() {
           </div>
         </section>
 
-        {/* Right Column: Drum Kit Studio */}
+        {/* Right Column: Drum Kit Studio / Pitched Instrument Studio */}
         <section className="remix-studio">
-          {supportedDrumStems.length === 0 ? (
-            <div className="remix-no-drums">
-              <Drum size={36} />
-              <h3>No Drums Stem Found</h3>
-              <p>
-                This finalized track does not include a separated <strong>Drums</strong> stem yet.
-                Split the track in Module 1, finalize your stems again, and return here to swap in new percussion kits.
-              </p>
-              <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
-                Open Module 1: Stem Decompiler
-              </button>
-            </div>
-          ) : selectedStem?.capabilities.supported && selectedTrack ? (
-            <>
-              <div className="remix-panel-head">
-                <div>
-                  <h3>
-                    <Drum size={18} />
-                    <span>{selectedStem.label} Kit Studio</span>
-                  </h3>
-                  <p>
-                    Click any kit to auto-render using your detected drum hits
-                    {selectedTrack.hit_count > 0 ? ` (${selectedTrack.hit_count} hits ready)` : " (auto-detects on first render)"}.
-                  </p>
-                </div>
-                {renderingStemId === selectedStem.id && (
-                  <div className="remix-rendering-badge">
-                    <Loader2 size={14} className="spin" />
-                    <span>Rendering {activeKit?.name}...</span>
-                  </div>
-                )}
-              </div>
-
-              {/* Kit Picker Grid */}
-              <div className="remix-kit-grid">
-                {ws.kits.map((kit) => {
-                  const isActive = selectedTrack.kit_id === kit.id;
-                  return (
-                    <div
-                      key={kit.id}
-                      className={`remix-kit-card ${isActive ? "active" : ""}`}
-                      style={{ ["--kit-accent" as string]: kit.accent_color }}
-                      onClick={() =>
-                        void safeUpdate(selectedStem.id, {
-                          kit_id: kit.id,
-                          source_mode: "recomposed",
-                        })
-                      }
-                      role="button"
-                      tabIndex={0}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          void safeUpdate(selectedStem.id, {
-                            kit_id: kit.id,
-                            source_mode: "recomposed",
-                          });
-                        }
-                      }}
-                    >
-                      <div className="remix-kit-card-top">
-                        <span className="remix-kit-badge">
-                          {CATEGORY_LABELS[kit.category] || kit.category}
-                        </span>
-                        <button
-                          className="remix-kit-preview-btn"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void auditionDrumKit(kit.id, "groove");
-                          }}
-                          title={`Preview 1-bar groove for ${kit.name}`}
-                        >
-                          <Play size={11} /> Preview
-                        </button>
-                      </div>
-                      <div className="remix-kit-name">{kit.name}</div>
-                      <div className="remix-kit-desc">{kit.description}</div>
-                      {isActive && (
-                        <div className="remix-kit-active-tag">
-                          <CheckCircle2 size={12} /> Active Kit
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {/* Interactive Audition Pads */}
-              <div className="remix-section-box">
-                <div className="remix-section-label">
-                  <span>Audition Pads — {activeKit?.name}</span>
-                  <span className="muted-sm">Click any pad to hear an isolated hit</span>
-                </div>
-                <div className="remix-pads">
-                  {AUDITION_PADS.map((pad) => (
-                    <button
-                      key={pad.piece}
-                      className={`remix-pad ${activePad === pad.piece ? "hit" : ""}`}
-                      style={{ ["--kit-accent" as string]: activeKit?.accent_color || "#38bdf8" }}
-                      onClick={() => triggerPad(pad.piece)}
-                    >
-                      <span className="remix-pad-code">{pad.sub}</span>
-                      <span className="remix-pad-name">{pad.label}</span>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Timing Feel & Detection Controls */}
-              <div className="remix-section-box remix-controls-grid">
-                <div className="remix-control-group">
-                  <label className="remix-control-label">Timing Feel</label>
-                  <div className="remix-segmented">
-                    {TIMING_PRESETS.map((tp) => {
-                      const active = Math.abs(currentQuantize - tp.value) < 0.08;
-                      return (
-                        <button
-                          key={tp.label}
-                          className={active ? "active" : ""}
-                          title={tp.hint}
-                          onClick={() => {
-                            setQuantizeDraft(null);
-                            void safeUpdate(selectedStem.id, {
-                              quantize_strength: tp.value,
-                              source_mode: "recomposed",
-                            });
-                          }}
-                        >
-                          {tp.label}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  {uiMode === "advanced" && (
-                    <div className="remix-quantize-slider">
-                      <span>Quantize</span>
-                      <input
-                        type="range"
-                        min={0}
-                        max={1}
-                        step={0.05}
-                        value={currentQuantize}
-                        onChange={(e) => setQuantizeDraft(Number(e.target.value))}
-                        onMouseUp={() => {
-                          if (quantizeDraft !== null) {
-                            const val = quantizeDraft;
-                            setQuantizeDraft(null);
-                            void safeUpdate(selectedStem.id, {
-                              quantize_strength: val,
-                              source_mode: "recomposed",
-                            });
-                          }
-                        }}
-                        onTouchEnd={() => {
-                          if (quantizeDraft !== null) {
-                            const val = quantizeDraft;
-                            setQuantizeDraft(null);
-                            void safeUpdate(selectedStem.id, {
-                              quantize_strength: val,
-                              source_mode: "recomposed",
-                            });
-                          }
-                        }}
-                      />
-                      <span className="remix-slider-val">{Math.round(currentQuantize * 100)}%</span>
-                    </div>
-                  )}
-                </div>
-
-                <div className="remix-control-group">
-                  <label className="remix-control-label">Hit Sensitivity</label>
-                  <div className="remix-segmented">
-                    {(
-                      [
-                        ["tight", "Tight"],
-                        ["standard", "Standard"],
-                        ["detailed", "Detailed"],
-                      ] as [DrumSensitivity, string][]
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        className={selectedTrack.sensitivity === id ? "active" : ""}
-                        onClick={() =>
-                          void safeUpdate(selectedStem.id, {
-                            sensitivity: id,
-                            source_mode: "recomposed",
-                          })
-                        }
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="remix-control-group">
-                  <label className="remix-control-label">Kit Scope</label>
-                  <div className="remix-segmented">
-                    {(
-                      [
-                        ["full", "Full Kit"],
-                        ["core", "Core 4-Piece"],
-                      ] as [DrumKitMode, string][]
-                    ).map(([id, label]) => (
-                      <button
-                        key={id}
-                        className={selectedTrack.kit_mode === id ? "active" : ""}
-                        onClick={() =>
-                          void safeUpdate(selectedStem.id, {
-                            kit_mode: id,
-                            source_mode: "recomposed",
-                          })
-                        }
-                      >
-                        {label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </div>
-
-              <div className="remix-custom-tip">
-                <FolderPlus size={14} />
-                <span>
-                  Want more kits? Drop a subfolder containing <code>kick.wav</code>, <code>snare.wav</code>,{" "}
-                  <code>hihat.wav</code>, etc. (plus optional <code>kit.json</code>) into <code>kits/</code>{" "}
-                  (or set <code>DECOMPOST_KITS_DIR</code>) and it will appear automatically.
-                </span>
-              </div>
-            </>
+          {selectedStem?.capabilities.kind === "pitched" && selectedTrack ? (
+            <PitchedInstrumentStudio
+              stem={selectedStem}
+              track={selectedTrack}
+              instruments={ws.instruments}
+              soundfonts={ws.soundfonts || []}
+              starterSoundFonts={ws.starter_soundfonts || []}
+              uiMode={uiMode}
+              isRendering={renderingStemId === selectedStem.id}
+              onUpdate={safeUpdate}
+              onAudition={auditionInstrument}
+              onUploadSoundFont={uploadSoundFont}
+              onDownloadStarterSoundFont={downloadStarterSoundFont}
+              onDeleteSoundFont={deleteSoundFont}
+            />
+          ) : selectedStem?.capabilities.kind === "drums" && selectedTrack ? (
+            <DrumKitStudio
+              stem={selectedStem}
+              track={selectedTrack}
+              kits={ws.kits}
+              soundfonts={ws.soundfonts || []}
+              starterSoundFonts={ws.starter_soundfonts || []}
+              uiMode={uiMode}
+              isRendering={renderingStemId === selectedStem.id}
+              onUpdate={safeUpdate}
+              onAudition={auditionDrumKit}
+              onUploadSoundFont={uploadSoundFont}
+              onDownloadStarterSoundFont={downloadStarterSoundFont}
+              onDeleteSoundFont={deleteSoundFont}
+            />
           ) : (
             <div className="remix-no-drums">
               <Sparkles size={32} />
-              <h3>{selectedStem?.label || "Instrument"} Re-Composer Coming Soon</h3>
+              <h3>Select a Stem to Re-Compose</h3>
               <p>
-                Drum Kit Re-Synthesis is live now! Select your <strong>Drums</strong> stem in the mixer
-                to audition and swap percussion kits.
+                Choose any stem in the mixer to open its Drum Kit Studio or Pitched Instrument Studio.
               </p>
-              {supportedDrumStems[0] && (
+              {supportedDrumStems[0] ? (
                 <button
                   className="btn btn-primary"
                   onClick={() => selectRemixStem(supportedDrumStems[0].id)}
                 >
                   <Drum size={15} /> Open {supportedDrumStems[0].label} Kit Studio
+                </button>
+              ) : (
+                <button className="btn btn-primary" onClick={() => setActiveModule("stems")}>
+                  Open Module 1: Stem Decompiler
                 </button>
               )}
             </div>

@@ -26,11 +26,16 @@ yarn-error.log*
 # Runtime user workspaces, cached stems & downloaded AI model weights
 /projects/
 /models/
+/soundfonts/
+/kits/
 *.wav
 *.flac
 *.mp3
 *.ogg
 *.m4a
+*.sf2
+*.sf3
+*.sfz
 *.onnx
 *.ckpt
 *.pth
